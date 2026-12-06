@@ -51,7 +51,7 @@ class TestMockConnectivityChecker implements ConnectivityChecker {
 
 class TestMockSoundPlayer implements HunterSoundPlayer {
   @override
-  Future<void> playAlert({bool isError = false}) async {}
+  Future<void> playAlert({bool isError = false, SettingsModel? settings}) async {}
 }
 
 class TestMockUnbanHandler implements HunterUnbanHandler {
@@ -67,10 +67,12 @@ class TestMockDelayer implements HunterDelayer {
 
 class TestMockHttpClient implements HunterHttpClient {
   final List<String> requestedCards = [];
+  final List<String> getUrls = [];
   String Function(String card)? onCardCheck;
 
   @override
   Future<HunterHttpResponse> get(String url, {Map<String, dynamic>? queryParameters}) async {
+    getUrls.add(url);
     return HunterHttpResponse(
       statusCode: 200,
       data: '<html><input name="username" /><input type="submit" /></html>',
@@ -96,6 +98,11 @@ class TestMockHttpClient implements HunterHttpClient {
         return HunterHttpResponse(
           statusCode: 200,
           data: '<html>رمز الدخول غير صحيح أو انتهت صلاحية الكرت</html>',
+        );
+      } else if (res == 'INCONCLUSIVE') {
+        return HunterHttpResponse(
+          statusCode: 503,
+          data: 'Service Unavailable',
         );
       }
     }
@@ -191,6 +198,125 @@ void main() {
     test('preserves leading zeros when advancing after rejection', () {
       expect(NumberFormatter.nextNumber('201122590'), '201122591');
       expect(NumberFormatter.nextNumber('0050'), '0051');
+    });
+  });
+
+  group('Hunter Engine Selected Cards Availability Check Tests', () {
+    test('checks only selected cards in order, logs out on success, and has no hunt side effects', () async {
+      final db = TestMockDatabase();
+      await db.setState('last_tested_number', '1000');
+
+      final http = TestMockHttpClient();
+      http.onCardCheck = (card) {
+        if (card == '9001' || card == '3050') return 'SUCCESS';
+        return 'INVALID';
+      };
+
+      final engine = HunterEngine(
+        db: db,
+        connectivityChecker: TestMockConnectivityChecker(connected: true),
+        soundPlayer: TestMockSoundPlayer(),
+        unbanHandler: TestMockUnbanHandler(),
+        delayer: TestMockDelayer(),
+        httpClient: http,
+      );
+
+      final settings = SettingsModel(
+        url: 'http://a.com',
+        useWebView: false,
+        delayBetween: 0,
+      );
+
+      final callbackResults = <String, bool>{};
+      final results = await engine.checkCardsAvailability(
+        cardNumbers: ['9001', '7777', '3050'],
+        config: settings,
+        onCardResult: (cardNumber, isAvailable) async {
+          callbackResults[cardNumber] = isAvailable;
+        },
+      );
+
+      expect(http.requestedCards, ['9001', '7777', '3050']);
+      expect(results, {'9001': true, '7777': false, '3050': true});
+      expect(callbackResults, results);
+
+      // Logout + erase-cookie should be invoked for each of the 2 available cards
+      final logoutCalls = http.getUrls.where((u) => u.contains('/logout')).toList();
+      expect(logoutCalls.length, 4);
+
+      // Must NOT mutate last_tested_number, foundCards, or testedCards
+      expect(await db.getState('last_tested_number'), '1000');
+      expect(db.foundCards, isEmpty);
+      expect(db.testedCards, isEmpty);
+    });
+
+    test('retries same card on transient inconclusive response before advancing', () async {
+      final db = TestMockDatabase();
+      final http = TestMockHttpClient();
+      int attemptsForFirst = 0;
+
+      http.onCardCheck = (card) {
+        if (card == '5555') {
+          attemptsForFirst++;
+          return attemptsForFirst == 1 ? 'INCONCLUSIVE' : 'SUCCESS';
+        }
+        return 'INVALID';
+      };
+
+      final engine = HunterEngine(
+        db: db,
+        connectivityChecker: TestMockConnectivityChecker(connected: true),
+        soundPlayer: TestMockSoundPlayer(),
+        unbanHandler: TestMockUnbanHandler(),
+        delayer: TestMockDelayer(),
+        httpClient: http,
+      );
+
+      final results = await engine.checkCardsAvailability(
+        cardNumbers: ['5555', '6666'],
+        config: SettingsModel(
+          url: 'http://a.com',
+          useWebView: false,
+          delayBetween: 0,
+          unbanOnError: false,
+        ),
+      );
+
+      expect(http.requestedCards, ['5555', '5555', '6666']);
+      expect(results, {'5555': true, '6666': false});
+    });
+
+    test('stops cleanly mid-batch when stop() is requested', () async {
+      final db = TestMockDatabase();
+      final http = TestMockHttpClient();
+      http.onCardCheck = (_) => 'INVALID';
+
+      late HunterEngine engine;
+      engine = HunterEngine(
+        db: db,
+        connectivityChecker: TestMockConnectivityChecker(connected: true),
+        soundPlayer: TestMockSoundPlayer(),
+        unbanHandler: TestMockUnbanHandler(),
+        delayer: TestMockDelayer(),
+        httpClient: http,
+      );
+
+      final results = await engine.checkCardsAvailability(
+        cardNumbers: ['1111', '2222', '3333'],
+        config: SettingsModel(
+          url: 'http://a.com',
+          useWebView: false,
+          delayBetween: 0,
+        ),
+        onCardResult: (cardNumber, _) async {
+          if (cardNumber == '1111') {
+            engine.stop();
+          }
+        },
+      );
+
+      expect(http.requestedCards, ['1111']);
+      expect(results, {'1111': false});
     });
   });
 }

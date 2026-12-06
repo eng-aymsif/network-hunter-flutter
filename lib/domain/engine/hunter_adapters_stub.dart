@@ -1,3 +1,4 @@
+import 'package:networking/data/models/settings_model.dart';
 import 'package:networking/domain/engine/hunter_interfaces.dart';
 
 HunterBrowserController? createPlatformBrowserController() => null;
@@ -8,7 +9,7 @@ class StubSoundPlayer implements HunterSoundPlayer {
   const StubSoundPlayer();
 
   @override
-  Future<void> playAlert({bool isError = false}) async {}
+  Future<void> playAlert({bool isError = false, SettingsModel? settings}) async {}
 }
 
 class StubUnbanHandler implements HunterUnbanHandler {

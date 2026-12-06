@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:networking/data/models/settings_model.dart';
 
 /// Engine high-level execution status
 enum EngineStatus { ready, running, paused, stopping, unbanning, error }
@@ -36,7 +37,7 @@ abstract class ConnectivityChecker {
 
 /// Abstract contract for audio alerts
 abstract class HunterSoundPlayer {
-  Future<void> playAlert({bool isError = false});
+  Future<void> playAlert({bool isError = false, SettingsModel? settings});
 }
 
 /// Abstract contract for unban operations

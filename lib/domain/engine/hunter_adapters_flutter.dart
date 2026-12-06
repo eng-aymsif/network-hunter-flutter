@@ -4,6 +4,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:networking/core/utils/platform_env.dart';
 import 'package:networking/core/utils/sound_helper.dart';
 import 'package:networking/data/datasources/unban_service.dart';
+import 'package:networking/data/models/settings_model.dart';
 import 'package:networking/domain/engine/hunter_interfaces.dart';
 
 HunterBrowserController? createPlatformBrowserController() =>
@@ -13,9 +14,9 @@ HunterUnbanHandler createPlatformUnbanHandler() => FlutterHunterUnbanHandler();
 
 class FlutterHunterSoundPlayer implements HunterSoundPlayer {
   @override
-  Future<void> playAlert({bool isError = false}) async {
+  Future<void> playAlert({bool isError = false, SettingsModel? settings}) async {
     try {
-      await SoundHelper.playAlert(isError: isError);
+      await SoundHelper.playAlert(isError: isError, settings: settings);
     } catch (_) {}
   }
 }

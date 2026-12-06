@@ -283,6 +283,249 @@ class HunterEngine {
     }
   }
 
+  /// Verify availability for an explicit list of saved cards sequentially
+  /// using the same portal login/verification/logout workflow, without
+  /// incrementing numbers, mutating last_tested_number, or recording hunt stats.
+  Future<Map<String, bool>> checkCardsAvailability({
+    required List<String> cardNumbers,
+    required SettingsModel config,
+    Future<void> Function(int index, int total, String cardNumber)? onCardStart,
+    Future<void> Function(String cardNumber, bool isAvailable)? onCardResult,
+  }) async {
+    final results = <String, bool>{};
+    if (cardNumbers.isEmpty || _isRunning || _isExecuting) return results;
+
+    _isRunning = true;
+    _isPaused = false;
+    _stopRequested = false;
+    _isExecuting = true;
+    consecutiveErrors = 0;
+    _terminalStatus = EngineStatus.running;
+    _terminalStatusMessage = null;
+
+    try {
+      onStatusChange?.call(
+        EngineStatus.running,
+        'جاري فحص توافر الكروت المحددة...',
+      );
+      onLog?.call(
+        '🔍 بدء فحص توافر (${cardNumbers.length}) كرت محدد باستخدام آلة الحالة المتسلسلة...',
+      );
+
+      if (httpClient is DefaultHunterHttpClient) {
+        (httpClient as DefaultHunterHttpClient).updateTimeout(
+          config.navTimeout,
+        );
+      }
+
+      final baseUrl = config.url.replaceAll(RegExp(r'/+$'), '');
+      final loginUrl = '$baseUrl${config.loginPath}';
+      final logoutUrl = '$baseUrl${config.logoutPath}';
+
+      if (config.useWebView) {
+        try {
+          browserController ??= createPlatformBrowserController();
+          if (browserController != null) {
+            await browserController!.init(
+              onJsAlert: (msg) {
+                onLog?.call('💬 [تنبيه صفحة البوابة]: $msg');
+              },
+            );
+            await _cleanBrowserData();
+          }
+        } catch (_) {
+          onLog?.call('ℹ️ تشغيل محرك HTTP للتحقق من توافر الكروت.');
+          browserController = null;
+        }
+      }
+
+      for (int i = 0; i < cardNumbers.length; i++) {
+        if (_stopRequested) break;
+
+        final currentConfig = configProvider?.call() ?? _activeConfig ?? config;
+        final cardNumber = cardNumbers[i];
+        currentNumber = cardNumber;
+
+        while (_isPaused && !_stopRequested) {
+          await delayer.delay(const Duration(milliseconds: 300));
+        }
+        if (_stopRequested) break;
+
+        if (i > 0) {
+          final effectiveDelay =
+              currentConfig.delayBetween > 0 ? currentConfig.delayBetween : 3.0;
+          onLog?.call(
+            '⏳ انتظار ${effectiveDelay.toStringAsFixed(1)} ثانية قبل فحص الكرت التالي...',
+          );
+          await delayer.delay(
+            Duration(milliseconds: (effectiveDelay * 1000).toInt()),
+          );
+          if (_stopRequested) break;
+        }
+
+        if (onCardStart != null) {
+          await onCardStart(i, cardNumbers.length, cardNumber);
+        }
+        onLog?.call(
+          '--- [فحص التوافر ${i + 1}/${cardNumbers.length}] الكرت: $cardNumber ---',
+        );
+
+        final outcome = await _checkSingleCardAvailabilityWithRetry(
+          cardNumber: cardNumber,
+          config: currentConfig,
+          loginUrl: loginUrl,
+          logoutUrl: logoutUrl,
+          onCardResult: onCardResult,
+        );
+
+        if (outcome != null) {
+          results[cardNumber] = outcome;
+        }
+      }
+    } catch (error) {
+      _setTerminalError('تعذر إكمال فحص التوافر: $error');
+    } finally {
+      _currentStep = HunterStep.idle;
+      try {
+        if (config.useWebView && browserController != null) {
+          await _cleanBrowserData();
+        }
+      } catch (_) {}
+
+      _isRunning = false;
+      _isPaused = false;
+      _isExecuting = false;
+      if (_terminalStatus != EngineStatus.error) {
+        _terminalStatus = EngineStatus.ready;
+        _terminalStatusMessage ??= 'جاهز ومستعد 🟢';
+        onStatusChange?.call(EngineStatus.ready, statusMessage);
+      }
+      onFinished?.call();
+      onLog?.call(
+        _stopRequested
+            ? '🛑 تم إيقاف فحص التوافر بناءً على طلب المستخدم.'
+            : '🏁 اكتمل فحص توافر الكروت المحددة (${results.length}/${cardNumbers.length}).',
+      );
+    }
+
+    return results;
+  }
+
+  /// Checks a single card's availability with retry on transient network/portal errors.
+  /// Returns `true` if available (after confirmed logout), `false` if unavailable,
+  /// or `null` if stopped before a definitive response.
+  Future<bool?> _checkSingleCardAvailabilityWithRetry({
+    required String cardNumber,
+    required SettingsModel config,
+    required String loginUrl,
+    required String logoutUrl,
+    Future<void> Function(String cardNumber, bool isAvailable)? onCardResult,
+  }) async {
+    while (!_stopRequested) {
+      while (_isPaused && !_stopRequested) {
+        await delayer.delay(const Duration(milliseconds: 300));
+      }
+      if (_stopRequested) return null;
+
+      try {
+        _currentStep = HunterStep.checkingConnectivity;
+        final isConnected = await connectivityChecker.isConnected(loginUrl);
+        if (!isConnected) {
+          throw Exception('انقطاع الاتصال بالشبكة أو إيقاف الواي فاي');
+        }
+
+        _currentStep = HunterStep.preparingLoginPage;
+        final pageReadyResult = await _ensureCleanLoginPageReady(
+          config: config,
+          loginUrl: loginUrl,
+          logoutUrl: logoutUrl,
+        );
+        if (!pageReadyResult.isReady) {
+          throw Exception(pageReadyResult.error ?? 'صفحة الدخول غير جاهزة');
+        }
+
+        _currentStep = HunterStep.submittingLogin;
+        browserController?.clearLastAlert();
+        await _submitCredentials(
+          config: config,
+          loginUrl: loginUrl,
+          username: cardNumber,
+        );
+
+        _currentStep = HunterStep.verifyingResult;
+        final verifyResult = await _verifyLoginResult(
+          config: config,
+          loginUrl: loginUrl,
+        );
+
+        if (verifyResult.isInconclusive) {
+          throw Exception(
+            verifyResult.error ?? 'لم يتم استلام رد قطعي من البوابة',
+          );
+        }
+
+        if (verifyResult.isSuccess) {
+          _currentStep = HunterStep.handlingSuccess;
+          consecutiveErrors = 0;
+          onLog?.call('  ✅ الكرت $cardNumber متاح (نجح تسجيل الدخول).');
+          if (onCardResult != null) {
+            await onCardResult(cardNumber, true);
+          }
+
+          _currentStep = HunterStep.loggingOutAndPurging;
+          onLog?.call('  🚪 جاري تسجيل الخروج من الكرت $cardNumber وتحرير الجلسة...');
+          final logoutConfirmed = await _executeProperLogoutAndPurge(
+            config: config,
+            logoutUrl: logoutUrl,
+            loginUrl: loginUrl,
+          );
+          if (!logoutConfirmed && !_stopRequested) {
+            throw Exception('تعذر تأكيد تسجيل الخروج بعد فحص الكرت $cardNumber');
+          }
+          if (!_stopRequested) {
+            onLog?.call('  ✅ تم تسجيل الخروج وتطهير الجلسة بنجاح.');
+          }
+          return true;
+        }
+
+        if (verifyResult.isDefinitiveFailure) {
+          consecutiveErrors = 0;
+          onLog?.call('  ❌ الكرت $cardNumber غير متاح (فشل تسجيل الدخول).');
+          if (onCardResult != null) {
+            await onCardResult(cardNumber, false);
+          }
+          return false;
+        }
+
+        throw Exception('نتيجة غير محسومة من البوابة');
+      } catch (error) {
+        if (_stopRequested) return null;
+        consecutiveErrors++;
+        onLog?.call(
+          '  ⚠️ تعثر أثناء فحص توافر الكرت $cardNumber [${_stepName(_currentStep)}]: $error (محاولة $consecutiveErrors) — إعادة المحاولة...',
+        );
+
+        if (!_stopRequested &&
+            config.unbanOnError &&
+            consecutiveErrors <= config.unbanMaxRetries) {
+          _currentStep = HunterStep.unbanning;
+          onLog?.call(
+            '  🔓 تنفيذ إعادة تهيئة الاتصال $consecutiveErrors/${config.unbanMaxRetries}...',
+          );
+          final result = await unbanHandler.performUnban(log: onLog);
+          if (result['success'] == true) {
+            unbanCount++;
+          }
+          if (_stopRequested) return null;
+        }
+
+        final cooldownSec = config.unbanCooldown > 0 ? config.unbanCooldown : 2.0;
+        await delayer.delay(Duration(milliseconds: (cooldownSec * 1000).toInt()));
+      }
+    }
+    return null;
+  }
+
   /// Pause engine execution
   void pause() {
     if (_isRunning && !_isPaused) {
@@ -620,7 +863,7 @@ class HunterEngine {
 
           // تشغيل صوت التنبيه للنجاح
           try {
-            await soundPlayer.playAlert(isError: false);
+            await soundPlayer.playAlert(isError: false, settings: config);
           } catch (e) {
             onLog?.call('  ⚠️ تعذر تشغيل صوت النجاح: $e');
           }
@@ -707,7 +950,7 @@ class HunterEngine {
             '  🔔 تنبيه صوتي: تعثر مستمر ($consecutiveErrors أخطاء) على الكرت $currentNumber — الاستمرار في المحاولة دون تخطي.',
           );
           try {
-            await soundPlayer.playAlert(isError: true);
+            await soundPlayer.playAlert(isError: true, settings: config);
           } catch (e) {
             onLog?.call('  ⚠️ تعذر تشغيل صوت التنبيه: $e');
           }

@@ -98,13 +98,17 @@ class EngineProvider extends ChangeNotifier {
 
         _logsProvider?.addLog('⚠️ [تنبيه تغير الشبكة]: تغيرت الشبكة من "$_huntingSsid" إلى "$newSsid". بانتظار قرارك للمتابعة.');
 
-        // إطلاق صوت تنبيه عالي وإشعار مستقل خاص بتغير الشبكة
-        await SoundHelper.playAlert(isError: true);
+        // إطلاق صوت التنبيه والاهتزاز حسب إعدادات تنبيه الفشل/الحظر مع إشعار مستقل
+        await SoundHelper.playAlert(
+          isError: true,
+          settings: _settingsProvider?.settings,
+        );
         await NativeBridge.showAlertNotification(
           title: '📡 تنبيه: تغيرت شبكة الواي فاي!',
           body: alertMsg,
           isError: true,
           alertType: 'wifi',
+          playSound: false,
         );
 
         notifyListeners();
@@ -221,13 +225,26 @@ class EngineProvider extends ChangeNotifier {
         _latestLogLine = msg.trim();
         _syncLiveForegroundNotification();
 
-        // إذا حدث تنبيه صوتي لتعثر مستمر أو خلل حرج، نطلق إشعاراً مستقلاً عالي الصوت
-        if (msg.contains('🔔 تنبيه صوتي:') || msg.contains('⛔ توقفت العملية')) {
+        // إذا حدث تنبيه صوتي لتعثر مستمر أو خلل حرج، نطلق إشعاراً مستقلاً
+        if (msg.contains('🔔 تنبيه صوتي:')) {
           NativeBridge.showAlertNotification(
             title: '⚠️ تنبيه خلل / تعثر في الفحص!',
             body: msg.trim(),
             isError: true,
             alertType: 'error',
+            playSound: false,
+          );
+        } else if (msg.contains('⛔ توقفت العملية')) {
+          SoundHelper.playAlert(
+            isError: true,
+            settings: _settingsProvider?.settings,
+          );
+          NativeBridge.showAlertNotification(
+            title: '⚠️ تنبيه خلل / تعثر في الفحص!',
+            body: msg.trim(),
+            isError: true,
+            alertType: 'error',
+            playSound: false,
           );
         }
       },
@@ -241,12 +258,13 @@ class EngineProvider extends ChangeNotifier {
       },
       onFound: (cardNumber, loginUrl) {
         _cardsProvider?.loadCards();
-        // إشعار مستقل منفصل بصوت عالٍ جداً عند اصطياد كرت صحيح
+        // إشعار مستقل منفصل عند اصطياد كرت صحيح (الصوت والاهتزاز يشغلهما المحرك حسب الإعدادات)
         NativeBridge.showAlertNotification(
           title: '🎉 تم اصطياد كرت شبكة صحيح بنجاح!',
           body: 'رقم الكرت المكتشف: $cardNumber\nالرابط: $loginUrl',
           isError: false,
           alertType: 'success',
+          playSound: false,
         );
       },
       onCardTested: (cardNumber, status, portalMessage) {
@@ -276,16 +294,28 @@ class EngineProvider extends ChangeNotifier {
   Future<void> startHunting() async {
     if (_settingsProvider == null) return;
     if (isRunning) return;
+    if (_cardsProvider?.isCheckingBatch == true) {
+      const msg = 'يرجى إيقاف فحص توافر الكروت أولاً قبل بدء التشغيل';
+      _logsProvider?.addLog('⚠️ $msg');
+      _statusText = msg;
+      notifyListeners();
+      return;
+    }
 
     // التحقق الصارم من حالة الاشتراك وسقف الكروت وسلامة التوقيت قبل البدء
     final (canHunt, huntReason) = SubscriptionService.instance.canHunt();
     if (!canHunt) {
       final msg = huntReason ?? 'غير مصرح بالاصطياد حالياً';
       _logsProvider?.addLog('🚫 [تنبيه أمني]: $msg');
+      SoundHelper.playAlert(
+        isError: true,
+        settings: _settingsProvider?.settings,
+      );
       NativeBridge.showAlertNotification(
         title: 'تنبيه الاشتراك والقيود',
         body: msg,
         isError: true,
+        playSound: false,
       );
       _statusText = msg;
       notifyListeners();
