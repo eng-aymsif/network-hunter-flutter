@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:networking/core/constants/app_colors.dart';
+import 'package:networking/core/utils/cards_excel_codec.dart';
 import 'package:networking/core/utils/native_bridge.dart';
 import 'package:networking/data/models/card_model.dart';
 import 'package:networking/data/models/tested_card_model.dart';
@@ -20,11 +21,79 @@ class CardsTab extends StatefulWidget {
 class _CardsTabState extends State<CardsTab> {
   int _rowsPerPage = 25;
   final TextEditingController _testedSearchCtrl = TextEditingController();
+  final ScrollController _cardsScrollController = ScrollController();
+  final Map<int, GlobalKey> _cardItemKeys = {};
+  int? _lastAutoScrolledCardId;
 
   @override
   void dispose() {
     _testedSearchCtrl.dispose();
+    _cardsScrollController.dispose();
     super.dispose();
+  }
+
+  void _scheduleAutoScrollToCheckingCard(
+    List<CardModel> cards,
+    int? checkingCardId,
+    bool isMultiColumn,
+    double maxWidth,
+  ) {
+    if (checkingCardId == null) {
+      _lastAutoScrolledCardId = null;
+      return;
+    }
+    if (_lastAutoScrolledCardId == checkingCardId) return;
+    _lastAutoScrolledCardId = checkingCardId;
+
+    final targetIndex = cards.indexWhere((c) => c.id == checkingCardId);
+    if (targetIndex < 0) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final itemCtx = _cardItemKeys[checkingCardId]?.currentContext;
+      if (itemCtx != null) {
+        Scrollable.ensureVisible(
+          itemCtx,
+          alignment: 0.4,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeInOut,
+        );
+        return;
+      }
+
+      if (!_cardsScrollController.hasClients) return;
+      final position = _cardsScrollController.position;
+      double estimatedOffset;
+      if (isMultiColumn) {
+        final crossAxisCount = (maxWidth / 540).ceil().clamp(2, 6);
+        final rowIndex = targetIndex ~/ crossAxisCount;
+        estimatedOffset = rowIndex * 132.0 - (position.viewportDimension * 0.35);
+      } else {
+        estimatedOffset = targetIndex * 116.0 - (position.viewportDimension * 0.35);
+      }
+      final clamped = estimatedOffset.clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      _cardsScrollController
+          .animateTo(
+            clamped,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeInOut,
+          )
+          .then((_) {
+        if (!mounted) return;
+        final builtCtx = _cardItemKeys[checkingCardId]?.currentContext;
+        if (builtCtx != null && builtCtx.mounted) {
+          Scrollable.ensureVisible(
+            builtCtx,
+            alignment: 0.4,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    });
   }
 
   @override
@@ -228,75 +297,144 @@ class _CardsTabState extends State<CardsTab> {
                 ),
               ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              Row(
                 children: [
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      Chip(
-                        label: Text(
-                          'الإجمالي: ${cardsProv.totalCount}',
-                          style: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 11,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            label: Text(
+                              'الإجمالي: ${cardsProv.totalCount}',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11,
+                              ),
+                            ),
+                            backgroundColor:
+                                Theme.of(context).brightness == Brightness.dark
+                                    ? AppColors.primary.withValues(alpha: 0.18)
+                                    : AppColors.primaryLight,
                           ),
-                        ),
-                        backgroundColor:
-                            Theme.of(context).brightness == Brightness.dark
-                                ? AppColors.primary.withValues(alpha: 0.18)
-                                : AppColors.primaryLight,
+                          const SizedBox(width: 6),
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            label: Text(
+                              'غير مستخدم: ${cardsProv.unusedCount}',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11,
+                                color: AppColors.success,
+                              ),
+                            ),
+                            backgroundColor:
+                                Theme.of(context).brightness == Brightness.dark
+                                    ? AppColors.success.withValues(alpha: 0.18)
+                                    : AppColors.successLight,
+                          ),
+                          const SizedBox(width: 6),
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            label: Text(
+                              'متاح: ${cardsProv.availableCount}',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11,
+                                color: AppColors.success,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            backgroundColor:
+                                Theme.of(context).brightness == Brightness.dark
+                                    ? AppColors.success.withValues(alpha: 0.14)
+                                    : AppColors.successLight,
+                          ),
+                          const SizedBox(width: 6),
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            label: Text(
+                              'غير متاح: ${cardsProv.unavailableCount}',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11,
+                                color: AppColors.danger,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            backgroundColor:
+                                Theme.of(context).brightness == Brightness.dark
+                                    ? AppColors.danger.withValues(alpha: 0.16)
+                                    : AppColors.dangerLight,
+                          ),
+                          if (isSelectionMode) ...[
+                            const SizedBox(width: 6),
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              label: Text(
+                                'المحدد: ${cardsProv.selectedCount}',
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 11,
+                                  color: AppColors.purple,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              backgroundColor:
+                                  AppColors.purple.withValues(alpha: 0.15),
+                            ),
+                          ],
+                        ],
                       ),
-                      Chip(
-                        label: Text(
-                          'غير مستخدم: ${cardsProv.unusedCount}',
-                          style: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 11,
+                    ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (settingsProv.settings.enableExcelImportExport) ...[
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'استيراد كروت من ملف Excel (.xlsx)',
+                          icon: const Icon(
+                            Icons.file_upload,
                             color: AppColors.success,
                           ),
-                        ),
-                        backgroundColor:
-                            Theme.of(context).brightness == Brightness.dark
-                                ? AppColors.success.withValues(alpha: 0.18)
-                                : AppColors.successLight,
-                      ),
-                      if (isSelectionMode)
-                        Chip(
-                          label: Text(
-                            'المحدد: ${cardsProv.selectedCount}',
-                            style: const TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 11,
-                              color: AppColors.purple,
-                              fontWeight: FontWeight.bold,
-                            ),
+                          onPressed: () => _handleExcelImport(
+                            context,
+                            cardsProv,
+                            settingsProv,
                           ),
-                          backgroundColor:
-                              AppColors.purple.withValues(alpha: 0.15),
                         ),
-                    ],
-                  ),
-                  Wrap(
-                    children: [
-                      IconButton(
-                        tooltip: 'تصدير وحفظ كملف Excel (.xlsx) في الملفات',
-                        icon: const Icon(
-                          Icons.file_download,
-                          color: AppColors.primary,
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: 'تصدير وحفظ كملف Excel (.xlsx) في الملفات',
+                          icon: const Icon(
+                            Icons.file_download,
+                            color: AppColors.primary,
+                          ),
+                          onPressed: () =>
+                              _handleExcelExport(context, cardsProv),
                         ),
-                        onPressed: () =>
-                            _handleExcelExport(context, cardsProv),
-                      ),
+                      ],
                       IconButton(
+                        visualDensity: VisualDensity.compact,
                         tooltip: 'مشاركة البيانات كـ نص منسق',
                         icon: const Icon(Icons.share, color: AppColors.accent),
                         onPressed: () => cardsProv.shareFormattedCards(),
                       ),
                       IconButton(
+                        visualDensity: VisualDensity.compact,
                         tooltip: isSelectionMode
                             ? 'حذف الكروت المحددة'
                             : 'مسح كافة الكروت المصطادة',
@@ -424,6 +562,21 @@ class _CardsTabState extends State<CardsTab> {
                         onPressed: cardsProv.isCheckingBatch
                             ? null
                             : () {
+                                final engineProv =
+                                    context.read<EngineProvider>();
+                                if (engineProv.isRunning) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        '⚠️ يرجى إيقاف المحرك أولاً قبل تشغيل فحص توافر الكروت',
+                                        style: TextStyle(fontFamily: 'Cairo'),
+                                      ),
+                                      backgroundColor: AppColors.warning,
+                                    ),
+                                  );
+                                  return;
+                                }
+                                final logsProv = context.read<LogsProvider>();
                                 final selected = cardsProv.cards
                                     .where((c) =>
                                         cardsProv.selectedIds.contains(c.id))
@@ -431,6 +584,7 @@ class _CardsTabState extends State<CardsTab> {
                                 cardsProv.checkBatchAvailability(
                                   selected,
                                   settingsProv.settings,
+                                  onLog: (m) => logsProv.addLog(m),
                                 );
                               },
                       ),
@@ -445,7 +599,9 @@ class _CardsTabState extends State<CardsTab> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppColors.primaryLight,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? AppColors.primary.withValues(alpha: 0.16)
+                        : AppColors.primaryLight,
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Column(
@@ -469,10 +625,37 @@ class _CardsTabState extends State<CardsTab> {
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
+                          TextButton.icon(
+                            onPressed: () =>
+                                cardsProv.stopBatchAvailabilityCheck(),
+                            icon: const Icon(
+                              Icons.stop_circle_outlined,
+                              size: 16,
+                              color: AppColors.danger,
+                            ),
+                            label: const Text(
+                              'إيقاف',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.danger,
+                              ),
+                            ),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 6),
-                      const LinearProgressIndicator(),
+                      LinearProgressIndicator(value: cardsProv.batchProgress),
                     ],
                   ),
                 ),
@@ -489,45 +672,80 @@ class _CardsTabState extends State<CardsTab> {
               ? const Center(child: CircularProgressIndicator())
               : cards.isEmpty
                   ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.inventory_2_outlined,
-                            size: 60,
-                            color: Colors.grey.shade400,
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'لا توجد كروت مصطادة حتى الآن',
-                            style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 14,
-                              color: Colors.grey,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.inventory_2_outlined,
+                              size: 60,
+                              color: Colors.grey.shade400,
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 12),
+                            const Text(
+                              'لا توجد كروت مصطادة حتى الآن',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     )
                   : LayoutBuilder(
                       builder: (context, listConstraints) {
                         final isMultiColumn = listConstraints.maxWidth >= 760;
+                        _scheduleAutoScrollToCheckingCard(
+                          cards,
+                          cardsProv.currentlyCheckingCardId,
+                          isMultiColumn,
+                          listConstraints.maxWidth,
+                        );
 
                         Widget buildCardItem(BuildContext context, int index) {
                         final card = cards[index];
                         final isSelected =
                             cardsProv.selectedIds.contains(card.id);
+                        final checkState =
+                            cardsProv.getCardCheckState(card.id);
+                        final isCurrentlyChecking =
+                            checkState == CardAvailabilityCheckState.checking;
+                        final isDark =
+                            Theme.of(context).brightness == Brightness.dark;
+                        final itemKey = card.id != null
+                            ? _cardItemKeys.putIfAbsent(
+                                card.id!,
+                                () => GlobalKey(),
+                              )
+                            : null;
 
                         return Card(
-                          elevation: isSelected ? 3 : 1,
+                          key: itemKey,
+                          elevation: isCurrentlyChecking
+                              ? 4
+                              : (isSelected ? 3 : 1),
+                          color: isCurrentlyChecking
+                              ? (isDark
+                                  ? AppColors.primary.withValues(alpha: 0.16)
+                                  : AppColors.primary.withValues(alpha: 0.06))
+                              : null,
                           margin: EdgeInsets.zero,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                             side: BorderSide(
-                              color: isSelected
+                              color: isCurrentlyChecking
                                   ? AppColors.primary
-                                  : Colors.transparent,
-                              width: 1.5,
+                                  : (isSelected
+                                      ? AppColors.primary
+                                      : Colors.transparent),
+                              width: isCurrentlyChecking ? 2.0 : 1.5,
                             ),
                           ),
                           child: InkWell(
@@ -605,41 +823,97 @@ class _CardsTabState extends State<CardsTab> {
                                           ),
                                         ],
                                       ),
-                                      Wrap(
-                                        spacing: 4,
+                                        Wrap(
+                                          spacing: 4,
+                                          runSpacing: 4,
+                                          children: [
+                                            _buildAvailabilityBadge(
+                                              context,
+                                              card.isAvailable,
+                                              checkState: checkState,
+                                            ),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 3,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: card.isUsed
+                                                    ? Colors.grey.shade200
+                                                    : AppColors.successLight,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: Text(
+                                                card.isUsed
+                                                    ? '✅ مستخدم'
+                                                    : '⭕ غير مستخدم',
+                                                style: TextStyle(
+                                                  fontFamily: 'Cairo',
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: card.isUsed
+                                                      ? Colors.grey.shade700
+                                                      : AppColors.success,
+                                                ),
+                                              ),
+                                            ),
+                                            if (card.notes.isNotEmpty &&
+                                                settingsProv
+                                                    .settings.enableCardNotes)
+                                              const SizedBox.shrink(),
+                                          ],
+                                        ),
+                                    ],
+                                  ),
+                                  if (settingsProv.settings.enableCardNotes &&
+                                      card.notes.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? AppColors.accent
+                                                .withValues(alpha: 0.14)
+                                            : AppColors.primaryLight
+                                                .withValues(alpha: 0.55),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 3,
+                                          const Padding(
+                                            padding: EdgeInsets.only(top: 2),
+                                            child: Icon(
+                                              Icons.sticky_note_2_outlined,
+                                              size: 14,
+                                              color: AppColors.primary,
                                             ),
-                                            decoration: BoxDecoration(
-                                              color: card.isUsed
-                                                  ? Colors.grey.shade200
-                                                  : AppColors.successLight,
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
                                             child: Text(
-                                              card.isUsed
-                                                  ? '✅ مستخدم'
-                                                  : '⭕ غير مستخدم',
+                                              card.notes,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
                                                 fontFamily: 'Cairo',
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.bold,
-                                                color: card.isUsed
-                                                    ? Colors.grey.shade700
-                                                    : AppColors.success,
+                                                fontSize: 11.5,
+                                                color: isDark
+                                                    ? Colors.grey.shade200
+                                                    : Colors.black87,
                                               ),
                                             ),
                                           ),
-                                          if (card.notes.isNotEmpty)
-                                            _buildNotesBadge(card.notes),
                                         ],
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                   const SizedBox(height: 6),
                                   Row(
                                     mainAxisAlignment:
@@ -746,11 +1020,15 @@ class _CardsTabState extends State<CardsTab> {
 
                         if (isMultiColumn) {
                           return GridView.builder(
+                            controller: _cardsScrollController,
                             padding: const EdgeInsets.fromLTRB(14, 14, 14, 32),
                             gridDelegate:
-                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                                SliverGridDelegateWithMaxCrossAxisExtent(
                                   maxCrossAxisExtent: 540,
-                                  mainAxisExtent: 122,
+                                  mainAxisExtent:
+                                      settingsProv.settings.enableCardNotes
+                                          ? 156
+                                          : 122,
                                   crossAxisSpacing: 12,
                                   mainAxisSpacing: 10,
                                 ),
@@ -760,6 +1038,7 @@ class _CardsTabState extends State<CardsTab> {
                         }
 
                         return ListView.separated(
+                          controller: _cardsScrollController,
                           padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
                           itemCount: cards.length,
                           separatorBuilder: (context, index) =>
@@ -869,24 +1148,31 @@ class _CardsTabState extends State<CardsTab> {
               ? const Center(child: CircularProgressIndicator())
               : testedCards.isEmpty
                   ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.history_toggle_off_outlined,
-                            size: 60,
-                            color: Colors.grey.shade400,
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'سجل الكروت المختبرة فارغ حتى الآن',
-                            style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 14,
-                              color: Colors.grey,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.history_toggle_off_outlined,
+                              size: 60,
+                              color: Colors.grey.shade400,
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 12),
+                            const Text(
+                              'سجل الكروت المختبرة فارغ حتى الآن',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     )
                   : SingleChildScrollView(
@@ -954,19 +1240,81 @@ class _CardsTabState extends State<CardsTab> {
     );
   }
 
-  Widget _buildNotesBadge(String notes) {
-    Color bg = Colors.grey.shade200;
-    Color fg = Colors.grey.shade700;
+  Widget _buildAvailabilityBadge(
+    BuildContext context,
+    bool isAvailable, {
+    CardAvailabilityCheckState? checkState,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    if (notes.contains('متاح') || notes.contains('صالح')) {
-      bg = AppColors.successLight;
-      fg = AppColors.success;
-    } else if (notes.contains('غير متاح') || notes.contains('❌')) {
-      bg = AppColors.dangerLight;
-      fg = AppColors.danger;
-    } else if (notes.contains('متصل')) {
-      bg = AppColors.primaryLight;
-      fg = AppColors.primary;
+    Color bg;
+    Color fg;
+    Widget leading;
+    String label;
+
+    switch (checkState) {
+      case CardAvailabilityCheckState.checking:
+        bg = isDark
+            ? AppColors.primary.withValues(alpha: 0.22)
+            : AppColors.primaryLight;
+        fg = AppColors.primary;
+        leading = const SizedBox(
+          width: 12,
+          height: 12,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: AppColors.primary,
+          ),
+        );
+        label = 'جاري الفحص...';
+      case CardAvailabilityCheckState.pending:
+        bg = isDark
+            ? AppColors.warning.withValues(alpha: 0.2)
+            : AppColors.warning.withValues(alpha: 0.12);
+        fg = AppColors.warning;
+        leading = const Icon(
+          Icons.schedule_rounded,
+          size: 14,
+          color: AppColors.warning,
+        );
+        label = 'في الانتظار';
+      case CardAvailabilityCheckState.available:
+        bg = isDark
+            ? AppColors.success.withValues(alpha: 0.2)
+            : AppColors.successLight;
+        fg = AppColors.success;
+        leading = const Icon(
+          Icons.check_circle_rounded,
+          size: 14,
+          color: AppColors.success,
+        );
+        label = 'متاح';
+      case CardAvailabilityCheckState.unavailable:
+        bg = isDark
+            ? AppColors.danger.withValues(alpha: 0.2)
+            : AppColors.dangerLight;
+        fg = AppColors.danger;
+        leading = const Icon(
+          Icons.cancel_rounded,
+          size: 14,
+          color: AppColors.danger,
+        );
+        label = 'غير متاح';
+      case null:
+        bg = isAvailable
+            ? (isDark
+                ? AppColors.success.withValues(alpha: 0.2)
+                : AppColors.successLight)
+            : (isDark
+                ? AppColors.danger.withValues(alpha: 0.2)
+                : AppColors.dangerLight);
+        fg = isAvailable ? AppColors.success : AppColors.danger;
+        leading = Icon(
+          isAvailable ? Icons.check_circle_rounded : Icons.cancel_rounded,
+          size: 14,
+          color: fg,
+        );
+        label = isAvailable ? 'متاح' : 'غير متاح';
     }
 
     return Container(
@@ -975,14 +1323,21 @@ class _CardsTabState extends State<CardsTab> {
         color: bg,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Text(
-        notes,
-        style: TextStyle(
-          fontFamily: 'Cairo',
-          fontSize: 10.5,
-          fontWeight: FontWeight.bold,
-          color: fg,
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          leading,
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: fg,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1129,10 +1484,36 @@ class _CardsTabState extends State<CardsTab> {
                 ),
                 onTap: () async {
                   Navigator.pop(ctx);
+                  final engineProv = context.read<EngineProvider>();
+                  if (engineProv.isRunning) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          '⚠️ يرجى إيقاف المحرك أولاً قبل تشغيل فحص توافر الكرت',
+                          style: TextStyle(fontFamily: 'Cairo'),
+                        ),
+                        backgroundColor: AppColors.warning,
+                      ),
+                    );
+                    return;
+                  }
+                  if (cardsProv.isCheckingBatch) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          '⚠️ توجد عملية فحص توافر قيد التنفيذ حالياً',
+                          style: TextStyle(fontFamily: 'Cairo'),
+                        ),
+                        backgroundColor: AppColors.warning,
+                      ),
+                    );
+                    return;
+                  }
+                  final logsProv = context.read<LogsProvider>();
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
-                        'جاري فحص توفر الكرت: ${card.cardNumber}...',
+                        'جاري فحص توافر الكرت: ${card.cardNumber}...',
                         style: const TextStyle(fontFamily: 'Cairo'),
                       ),
                     ),
@@ -1140,8 +1521,9 @@ class _CardsTabState extends State<CardsTab> {
                   final ok = await cardsProv.checkSingleCardAvailability(
                     card,
                     settingsProv.settings,
+                    onLog: (m) => logsProv.addLog(m),
                   );
-                  if (context.mounted) {
+                  if (context.mounted && ok != null) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
@@ -1192,7 +1574,37 @@ class _CardsTabState extends State<CardsTab> {
                 },
               ),
 
-              // 5. تبديل حالة الاستخدام
+              // 5. ملاحظات الكرت (تظهر عند تمكين الخاصية في الإعدادات)
+              if (settingsProv.settings.enableCardNotes)
+                ListTile(
+                  leading: const Icon(
+                    Icons.edit_note_rounded,
+                    color: AppColors.primary,
+                  ),
+                  title: Text(
+                    card.notes.isEmpty
+                        ? 'إضافة ملاحظة للكرت'
+                        : 'تعديل ملاحظة الكرت',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  subtitle: Text(
+                    card.notes.isEmpty
+                        ? 'كتابة ملاحظة مخصصة تظهر على بطاقة الكرت.'
+                        : card.notes,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showEditCardNotesDialog(context, card, cardsProv);
+                  },
+                ),
+
+              // 6. تبديل حالة الاستخدام
               ListTile(
                 leading: Icon(
                   card.isUsed ? Icons.undo : Icons.check,
@@ -1240,6 +1652,35 @@ class _CardsTabState extends State<CardsTab> {
     );
   },
 );
+  }
+
+  Future<void> _showEditCardNotesDialog(
+    BuildContext context,
+    CardModel card,
+    CardsProvider cardsProv,
+  ) async {
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _EditCardNotesDialog(
+        cardNumber: card.cardNumber,
+        initialNotes: card.notes,
+      ),
+    );
+    if (result == null || card.id == null) return;
+
+    await cardsProv.updateNotes(card.id!, result);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result.isEmpty
+              ? 'تم مسح ملاحظة الكرت'
+              : 'تم حفظ ملاحظة الكرت بنجاح ✓',
+          style: const TextStyle(fontFamily: 'Cairo'),
+        ),
+        backgroundColor: result.isEmpty ? null : AppColors.success,
+      ),
+    );
   }
 
   // ==================== حوارات تأكيد الحذف ====================
@@ -1383,6 +1824,268 @@ class _CardsTabState extends State<CardsTab> {
               );
             },
             child: const Text('مسح السجل', style: TextStyle(fontFamily: 'Cairo')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==================== استيراد كروت من ملف الإكسل ====================
+  Future<void> _handleExcelImport(
+    BuildContext context,
+    CardsProvider cardsProv,
+    SettingsProvider settingsProv,
+  ) async {
+    final pickRes = await NativeBridge.pickExcelFile();
+    if (!context.mounted) return;
+
+    if (pickRes['cancelled'] == true) return;
+    if (pickRes['success'] != true || pickRes['bytes'] == null) {
+      final err =
+          pickRes['error']?.toString() ?? 'تعذر اختيار أو قراءة ملف الإكسل';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '❌ $err',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+
+    final rawBytes = pickRes['bytes'];
+    final Uint8List bytes = rawBytes is Uint8List
+        ? rawBytes
+        : Uint8List.fromList(List<int>.from(rawBytes as List));
+    final fileName = pickRes['fileName']?.toString() ?? 'Hunted_Cards.xlsx';
+
+    final preview = cardsProv.previewExcelImport(
+      bytes: bytes,
+      fileName: fileName,
+      defaultLoginUrl: settingsProv.settings.url,
+    );
+
+    if (preview.hasError) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '⚠️ ${preview.errorMessage}',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await _showExcelImportPreviewDialog(context, preview);
+    if (confirmed != true || !context.mounted) return;
+
+    final result = await cardsProv.importParsedCards(preview.cardsToImport);
+    if (!context.mounted) return;
+
+    final inserted = result['inserted'] ?? 0;
+    final totalSkippedDuplicates =
+        preview.duplicateCount + (result['skippedDuplicates'] ?? 0);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          totalSkippedDuplicates > 0
+              ? '✅ تم استيراد ($inserted) كرت بنجاح • تم تخطي ($totalSkippedDuplicates) مكرر'
+              : '✅ تم استيراد ($inserted) كرت بنجاح من ملف الإكسل!',
+          style: const TextStyle(fontFamily: 'Cairo'),
+        ),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  }
+
+  Future<bool?> _showExcelImportPreviewDialog(
+    BuildContext context,
+    ExcelImportPreview preview,
+  ) {
+    final sampleCards = preview.cardsToImport.take(5).toList();
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.success.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.upload_file_rounded,
+                color: AppColors.success,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'معاينة استيراد الكروت (Excel)',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '📄 الملف: ${preview.fileName}',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              _buildImportSummaryRow(
+                'إجمالي الصفوف المقروءة',
+                '${preview.totalDataRows}',
+                AppColors.primary,
+              ),
+              _buildImportSummaryRow(
+                'كروت جديدة قابلة للاستيراد',
+                '${preview.newCardsCount}',
+                AppColors.success,
+              ),
+              _buildImportSummaryRow(
+                'كروت مكررة (سيتم تخطيها)',
+                '${preview.duplicateCount}',
+                AppColors.warning,
+              ),
+              if (preview.invalidRowCount > 0)
+                _buildImportSummaryRow(
+                  'صفوف غير صالحة / بدون رقم كرت',
+                  '${preview.invalidRowCount}',
+                  AppColors.danger,
+                ),
+              if (sampleCards.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'عينة من الكروت الجديدة:',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final c in sampleCards)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Text(
+                            '• ${c.cardNumber}  (${c.isUsed ? 'مستخدم' : 'غير مستخدم'} • ${c.isAvailable ? 'متاح' : 'غير متاح'})',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ),
+                      if (preview.newCardsCount > sampleCards.length)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            '... و (${preview.newCardsCount - sampleCards.length}) كرت إضافي',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 11,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 10),
+                const Text(
+                  'جميع الكروت في هذا الملف موجودة مسبقاً ولا توجد كروت جديدة لاستيرادها.',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    color: AppColors.warning,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+          ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.success,
+              foregroundColor: Colors.white,
+            ),
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: Text(
+              'تأكيد الاستيراد (${preview.newCardsCount})',
+              style: const TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            onPressed:
+                preview.newCardsCount > 0 ? () => Navigator.pop(ctx, true) : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImportSummaryRow(String label, String value, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              value,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 12.5,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
           ),
         ],
       ),
@@ -1984,35 +2687,41 @@ class _CardsTabState extends State<CardsTab> {
         Expanded(
           child: queue.isEmpty
               ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.playlist_add_check_circle_outlined,
-                        size: 58,
-                        color: Colors.grey.shade400,
-                      ),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'لا توجد كروت جاهزة للاتصال التلقائي حالياً',
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.grey,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.playlist_add_check_circle_outlined,
+                          size: 58,
+                          color: Colors.grey.shade400,
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'الكروت المصطادة غير المستخدمة ستظهر هنا تلقائياً لترتيب أولوية الاتصال بها.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 12,
-                          color: Colors.grey,
+                        const SizedBox(height: 10),
+                        const Text(
+                          'لا توجد كروت جاهزة للاتصال التلقائي حالياً',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.grey,
+                          ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 4),
+                        const Text(
+                          'الكروت المصطادة غير المستخدمة ستظهر هنا تلقائياً لترتيب أولوية الاتصال بها.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : ReorderableListView.builder(
@@ -2354,4 +3063,94 @@ class TestedCardsTableSource extends DataTableSource {
 
   @override
   int get selectedRowCount => 0;
+}
+
+class _EditCardNotesDialog extends StatefulWidget {
+  final String cardNumber;
+  final String initialNotes;
+
+  const _EditCardNotesDialog({
+    required this.cardNumber,
+    required this.initialNotes,
+  });
+
+  @override
+  State<_EditCardNotesDialog> createState() => _EditCardNotesDialogState();
+}
+
+class _EditCardNotesDialogState extends State<_EditCardNotesDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialNotes);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Row(
+        children: [
+          const Icon(Icons.edit_note_rounded, color: AppColors.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'ملاحظات الكرت: ${widget.cardNumber}',
+              style: const TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: TextField(
+        controller: _controller,
+        maxLines: 4,
+        minLines: 2,
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: 'اكتب ملاحظتك حول هذا الكرت...',
+          hintStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+        style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
+      ),
+      actions: [
+        if (widget.initialNotes.isNotEmpty)
+          TextButton(
+            onPressed: () => Navigator.pop(context, ''),
+            child: const Text(
+              'مسح الملاحظة',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                color: AppColors.danger,
+              ),
+            ),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: const Text('حفظ', style: TextStyle(fontFamily: 'Cairo')),
+        ),
+      ],
+    );
+  }
 }
