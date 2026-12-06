@@ -127,4 +127,64 @@ class PlatformEnv {
 
   static Future<bool> openExportedFile(String path, String mimeType) async =>
       true;
+
+  /// اختيار ملف Excel (.xlsx) في متصفح الويب عبر input[type=file]
+  static Future<Map<String, dynamic>> pickExcelFile() async {
+    try {
+      const jsPick = '''
+(function() {
+  return new Promise(function(resolve) {
+    var input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    var settled = false;
+    function finish(payload) {
+      if (settled) return;
+      settled = true;
+      resolve(JSON.stringify(payload));
+    }
+    input.onchange = function() {
+      var file = input.files && input.files[0];
+      if (!file) {
+        finish({ success: false, cancelled: true });
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function() {
+        var dataUrl = String(reader.result || '');
+        var commaIdx = dataUrl.indexOf(',');
+        var b64 = commaIdx >= 0 ? dataUrl.substring(commaIdx + 1) : '';
+        finish({ success: true, fileName: file.name || 'imported.xlsx', base64: b64 });
+      };
+      reader.onerror = function() {
+        finish({ success: false, error: 'تعذر قراءة الملف المختار' });
+      };
+      reader.readAsDataURL(file);
+    };
+    input.oncancel = function() {
+      finish({ success: false, cancelled: true });
+    };
+    input.click();
+  });
+})()
+''';
+      final rawPromise = _jsEval(jsPick.toJS);
+      if (rawPromise == null) {
+        return {'success': false, 'cancelled': true};
+      }
+      final jsonStr = (await (rawPromise as JSPromise<JSString>).toDart).toDart;
+      final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
+      if (decoded['success'] == true) {
+        final b64 = decoded['base64']?.toString() ?? '';
+        return {
+          'success': true,
+          'fileName': decoded['fileName']?.toString() ?? 'imported.xlsx',
+          'bytes': base64Decode(b64),
+        };
+      }
+      return decoded;
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
 }

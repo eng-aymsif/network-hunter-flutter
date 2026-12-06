@@ -50,4 +50,9 @@ class PlatformEnv {
 
   static Future<bool> openExportedFile(String path, String mimeType) async =>
       false;
+
+  static Future<Map<String, dynamic>> pickExcelFile() async => {
+    'success': false,
+    'cancelled': true,
+  };
 }

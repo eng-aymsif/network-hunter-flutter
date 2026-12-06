@@ -236,6 +236,21 @@ class NativeBridge {
     }
   }
 
+  /// اختيار ملف Excel (.xlsx) من الجهاز (أندرويد + ويندوز + ويب) وإرجاع اسمه وبايتاته
+  static Future<Map<String, dynamic>> pickExcelFile() async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) {
+      return await PlatformEnv.pickExcelFile();
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'pickExcelFile',
+      );
+      return res ?? {'success': false, 'cancelled': true};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
   /// إبقاء الشاشة مفعلة أثناء الفحص لمنع سكون المعالج
   static Future<void> setKeepScreenOn(bool enable) async {
     if (PlatformEnv.isWindows || PlatformEnv.isWeb) return;
@@ -362,12 +377,25 @@ class NativeBridge {
     } catch (_) {}
   }
 
-  /// إطلاق إشعار تنبيهي مستقل عالي الصوت والأولوية (للنجاح أو الخلل الحرج أو تغير الشبكة)
+  /// تصغير التطبيق للخلفية دون إغلاق النشاط أو إيقاف الفحص
+  static Future<void> moveTaskToBack() async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) return;
+    try {
+      await _channel.invokeMethod('moveTaskToBack');
+    } catch (_) {}
+  }
+
+  /// إطلاق إشعار تنبيهي مستقل عالي الأولوية (للنجاح أو الخلل الحرج أو تغير الشبكة)
   static Future<void> showAlertNotification({
     required String title,
     required String body,
     bool isError = false,
     String alertType = 'success',
+    bool playSound = true,
+    String? soundUri,
+    double volume = 1.0,
+    bool muted = false,
+    bool vibrate = true,
   }) async {
     if (PlatformEnv.isWindows || PlatformEnv.isWeb) return;
     try {
@@ -376,6 +404,11 @@ class NativeBridge {
         'body': body,
         'isError': isError,
         'alertType': alertType,
+        'playSound': playSound,
+        'soundUri': soundUri,
+        'volume': volume.clamp(0.0, 1.0).toDouble(),
+        'muted': muted,
+        'vibrate': vibrate,
       });
     } catch (_) {}
   }
@@ -396,6 +429,62 @@ class NativeBridge {
         'isError': isError,
       });
     } catch (_) {}
+  }
+
+  /// تشغيل صوت التنبيه المخصص (نغمة نظام عبر URI أو الصوت الافتراضي المدمج)
+  /// بمستوى الصوت المحدد مع دعم الكتم والاهتزاز المستقل
+  static Future<void> playAlertSound({
+    bool isError = false,
+    String? soundUri,
+    double volume = 1.0,
+    bool muted = false,
+    bool vibrate = true,
+  }) async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) return;
+    try {
+      await _channel.invokeMethod('playAlertSound', {
+        'isError': isError,
+        'soundUri': soundUri,
+        'volume': volume.clamp(0.0, 1.0).toDouble(),
+        'muted': muted,
+        'vibrate': vibrate,
+      });
+    } catch (_) {}
+  }
+
+  /// إيقاف أي صوت تنبيه أو معاينة جارية حالياً
+  static Future<void> stopAlertSound() async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) return;
+    try {
+      await _channel.invokeMethod('stopAlertSound');
+    } catch (_) {}
+  }
+
+  /// جلب قائمة أصوات التنبيهات والإشعارات المثبتة في نظام التشغيل (أندرويد)
+  static Future<List<Map<String, String>>> getSystemNotificationSounds() async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) return [];
+    try {
+      final rawList = await _channel.invokeMethod<List<dynamic>>(
+        'getSystemNotificationSounds',
+      );
+      if (rawList == null) return [];
+      final result = <Map<String, String>>[];
+      for (final item in rawList) {
+        if (item is Map) {
+          final title = item['title']?.toString() ?? '';
+          final uri = item['uri']?.toString() ?? '';
+          if (uri.isNotEmpty) {
+            result.add({
+              'title': title.isNotEmpty ? title : 'نغمة نظام',
+              'uri': uri,
+            });
+          }
+        }
+      }
+      return result;
+    } catch (_) {
+      return [];
+    }
   }
 
   /// التحقق من استثناء التطبيق من قيود تحسين البطارية (Unrestricted Battery)

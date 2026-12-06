@@ -15,17 +15,18 @@ import android.media.MediaPlayer;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.PowerManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 import io.flutter.FlutterInjector;
 
 public class HunterForegroundService extends Service {
     public static final String CHANNEL_LIVE_ID = "hunter_live_status_channel";
-    public static final String CHANNEL_ALERT_ID = "hunter_custom_sound_alerts_v3";
+    public static final String CHANNEL_ALERT_ID = "hunter_custom_sound_alerts_v4";
     public static final int LIVE_NOTIFICATION_ID = 1001;
 
     private static MediaPlayer activeMediaPlayer;
@@ -102,12 +103,20 @@ public class HunterForegroundService extends Service {
             }
         }
 
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // الحفاظ على استمرار الخدمة في العمل في الخلفية عند إغلاق التطبيق من قائمة التطبيقات النشطة
+        // إيقاف الخدمة وإزالة إشعارها تلقائياً عند سحب التطبيق لإغلاقه من قائمة التطبيقات الأخيرة
+        stopAlertSound();
+        releaseLocks();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
+        stopSelf();
         super.onTaskRemoved(rootIntent);
     }
 
@@ -176,15 +185,14 @@ public class HunterForegroundService extends Service {
             nm.createNotificationChannel(liveChannel);
 
             // 2. قناة التنبيهات الحرجة (نجاح اصطياد كرت أو حدوث خلل)
-            // الصوت يتم تشغيله حصرياً من ملفات assets/sounds/alert.mp3 و alert_error.mp3
+            // الصوت والاهتزاز يتم التحكم بهما برمجياً حسب إعدادات المستخدم في التطبيق
             NotificationChannel alertChannel = new NotificationChannel(
                     CHANNEL_ALERT_ID,
                     "تنبيهات اصطياد الكروت والأخطاء الحرجة",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            alertChannel.setDescription("إشعارات فورية بصوت مخصص عالٍ جداً من assets/sounds عند اكتشاف كرت صحيح أو خطأ");
-            alertChannel.enableVibration(true);
-            alertChannel.setVibrationPattern(new long[]{0, 600, 200, 600, 200, 800});
+            alertChannel.setDescription("إشعارات فورية بصوت واهتزاز قابلين للتخصيص من إعدادات التطبيق");
+            alertChannel.enableVibration(false);
             alertChannel.setBypassDnd(true);
             alertChannel.setSound(null, null);
 
@@ -193,29 +201,83 @@ public class HunterForegroundService extends Service {
     }
 
     /**
-     * تشغيل ملف الصوت المخصص حصرياً من المسار:
-     * assets/sounds/alert.mp3 (للنجاح)
-     * assets/sounds/alert_error.mp3 (للخطأ أو تغير الشبكة)
-     * يعمل حتى لو كان التطبيق مغلقاً أو في الخلفية عبر MediaPlayer الأصلي للنظام.
+     * إيقاف أي صوت تنبيه أو معاينة جارية حالياً وتحرير الموارد بأمان.
      */
-    public static void playCustomAssetAlertSound(Context context, boolean isError) {
-        try {
-            maximizeDeviceVolume(context);
-            String assetRelativePath = isError ? "assets/sounds/alert_error.mp3" : "assets/sounds/alert.mp3";
-            String lookupKey = FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(assetRelativePath);
+    public static synchronized void stopAlertSound() {
+        if (activeMediaPlayer != null) {
+            try {
+                if (activeMediaPlayer.isPlaying()) {
+                    activeMediaPlayer.stop();
+                }
+            } catch (Exception ignored) {}
+            try {
+                activeMediaPlayer.release();
+            } catch (Exception ignored) {}
+            activeMediaPlayer = null;
+        }
+    }
 
-            if (activeMediaPlayer != null) {
-                try {
-                    if (activeMediaPlayer.isPlaying()) {
-                        activeMediaPlayer.stop();
-                    }
-                    activeMediaPlayer.release();
-                } catch (Exception ignored) {}
-                activeMediaPlayer = null;
+    /**
+     * تشغيل الاهتزاز برمجياً بنمط مميز للنجاح مقابل الخطأ/الحظر.
+     */
+    public static void triggerVibration(Context context, boolean isError) {
+        try {
+            long[] pattern = isError
+                    ? new long[]{0, 450, 150, 450}
+                    : new long[]{0, 250, 120, 400};
+
+            Vibrator vibrator = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) {
+                    vibrator = vm.getDefaultVibrator();
+                }
+            } else {
+                @SuppressWarnings("deprecation")
+                Vibrator legacy = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+                vibrator = legacy;
             }
 
-            AssetFileDescriptor afd = context.getAssets().openFd(lookupKey);
-            MediaPlayer mp = new MediaPlayer();
+            if (vibrator != null && vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1));
+                } else {
+                    @SuppressWarnings("deprecation")
+                    long[] legacyPattern = pattern;
+                    vibrator.vibrate(legacyPattern, -1);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * تشغيل صوت التنبيه (نغمة نظام مختارة عبر URI أو الصوت الافتراضي المدمج في assets/sounds)
+     * مرة واحدة واضحة عبر قناة المنبه (USAGE_ALARM) وبمستوى الصوت المحدد دون العبث بأصوات الهاتف،
+     * مع دعم الكتم وتفعيل/إلغاء الاهتزاز بشكل مستقل.
+     */
+    public static synchronized void playAlertSound(
+            Context context,
+            boolean isError,
+            @Nullable String soundUri,
+            float volume,
+            boolean muted,
+            boolean vibrate
+    ) {
+        if (vibrate) {
+            triggerVibration(context, isError);
+        }
+
+        float clampedVolume = Math.max(0.0f, Math.min(1.0f, volume));
+        if (muted || clampedVolume <= 0.0f) {
+            stopAlertSound();
+            return;
+        }
+
+        stopAlertSound();
+
+        MediaPlayer mp = null;
+        try {
+            mp = new MediaPlayer();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 mp.setAudioAttributes(
                     new AudioAttributes.Builder()
@@ -224,35 +286,102 @@ public class HunterForegroundService extends Service {
                         .build()
                 );
             } else {
-                mp.setAudioStreamType(AudioManager.STREAM_ALARM);
+                @SuppressWarnings("deprecation")
+                int streamType = AudioManager.STREAM_ALARM;
+                mp.setAudioStreamType(streamType);
             }
-            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-            afd.close();
-            mp.setVolume(1.0f, 1.0f);
+
+            boolean sourceSet = false;
+            if (soundUri != null && !soundUri.trim().isEmpty()) {
+                try {
+                    mp.setDataSource(context, Uri.parse(soundUri.trim()));
+                    sourceSet = true;
+                } catch (Exception e) {
+                    android.util.Log.w("HunterFGS", "Failed to load system sound URI, falling back to default asset: " + e.getMessage());
+                    mp.reset();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        mp.setAudioAttributes(
+                            new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        );
+                    } else {
+                        @SuppressWarnings("deprecation")
+                        int streamType = AudioManager.STREAM_ALARM;
+                        mp.setAudioStreamType(streamType);
+                    }
+                }
+            }
+
+            if (!sourceSet) {
+                String assetRelativePath = isError ? "assets/sounds/alert_error.mp3" : "assets/sounds/alert.mp3";
+                String lookupKey = FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(assetRelativePath);
+                AssetFileDescriptor afd = context.getAssets().openFd(lookupKey);
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                afd.close();
+            }
+
+            mp.setVolume(clampedVolume, clampedVolume);
             mp.prepare();
+            mp.setOnCompletionListener(player -> {
+                synchronized (HunterForegroundService.class) {
+                    if (activeMediaPlayer == player) {
+                        activeMediaPlayer = null;
+                    }
+                }
+                try {
+                    player.release();
+                } catch (Exception ignored) {}
+            });
+            mp.setOnErrorListener((player, what, extra) -> {
+                synchronized (HunterForegroundService.class) {
+                    if (activeMediaPlayer == player) {
+                        activeMediaPlayer = null;
+                    }
+                }
+                try {
+                    player.release();
+                } catch (Exception ignored) {}
+                return true;
+            });
             mp.start();
             activeMediaPlayer = mp;
-
-            // تكرار التنبيه مرة ثانية بعد انتهاء المقطع الأول لضمان الانتباه التام في الخلفية
-            mp.setOnCompletionListener(player -> {
-                new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                    try {
-                        player.seekTo(0);
-                        player.start();
-                        player.setOnCompletionListener(MediaPlayer::release);
-                    } catch (Exception ignored) {}
-                }, 250);
-            });
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            android.util.Log.e("HunterFGS", "Error playing alert sound: " + e.getMessage());
+            if (mp != null) {
+                try {
+                    mp.release();
+                } catch (Exception ignored) {}
+            }
+        }
     }
 
-    public static Notification buildLiveNotification(Context context, String title, String body, String subText) {
+    /**
+     * للتوافق مع الاستدعاءات القديمة عند الحاجة.
+     */
+    public static void playCustomAssetAlertSound(Context context, boolean isError) {
+        playAlertSound(context, isError, null, 1.0f, false, false);
+    }
+
+    private static PendingIntent createOpenAppPendingIntent(Context context, int requestCode) {
         Intent openIntent = new Intent(context, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        openIntent.setAction(Intent.ACTION_MAIN);
+        openIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        openIntent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        );
         int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                 : PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent pendingIntent = PendingIntent.getActivity(context, 0, openIntent, flags);
+        return PendingIntent.getActivity(context, requestCode, openIntent, flags);
+    }
+
+    public static Notification buildLiveNotification(Context context, String title, String body, String subText) {
+        PendingIntent pendingIntent = createOpenAppPendingIntent(context, 0);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_LIVE_ID)
                 .setSmallIcon(R.drawable.ic_notif_live)
@@ -279,18 +408,20 @@ public class HunterForegroundService extends Service {
             String title,
             String body,
             boolean isError,
-            String alertType
+            String alertType,
+            boolean playSound,
+            @Nullable String soundUri,
+            float volume,
+            boolean muted,
+            boolean vibrate
     ) {
         createNotificationChannels(context);
-        // تشغيل الصوت المخصص من assets/sounds/alert.mp3 أو alert_error.mp3
-        playCustomAssetAlertSound(context, isError || "error".equals(alertType) || "wifi".equals(alertType));
+        boolean effectiveIsError = isError || "error".equals(alertType) || "wifi".equals(alertType);
+        if (playSound) {
+            playAlertSound(context, effectiveIsError, soundUri, volume, muted, vibrate);
+        }
 
-        Intent openIntent = new Intent(context, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                : PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent pendingIntent = PendingIntent.getActivity(context, 1, openIntent, flags);
+        PendingIntent pendingIntent = createOpenAppPendingIntent(context, 1);
 
         int smallIconRes = R.drawable.ic_notif_success;
         int accentColor = 0xFF00C853; // أخضر للنجاح
@@ -312,7 +443,7 @@ public class HunterForegroundService extends Service {
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setVibrate(new long[]{0, 600, 200, 600, 200, 800})
+                .setSilent(true)
                 .setContentIntent(pendingIntent);
 
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);

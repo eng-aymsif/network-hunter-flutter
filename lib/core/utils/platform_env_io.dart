@@ -316,4 +316,51 @@ if (\$null -ne \$adapter) {
     }
     return false;
   }
+
+  /// اختيار ملف Excel (.xlsx) من الجهاز على نظام ويندوز عبر نافذة اختيار الملفات القياسية
+  static Future<Map<String, dynamic>> pickExcelFile() async {
+    if (!Platform.isWindows) {
+      return {'success': false, 'error': 'اختيار الملف غير مدعوم على هذه المنصة'};
+    }
+    try {
+      const psScript = r'''
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Filter = "Excel Files (*.xlsx)|*.xlsx|All Files (*.*)|*.*"
+$dialog.Title = "اختر ملف Excel (.xlsx)"
+$dialog.Multiselect = $false
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+  Write-Output $dialog.FileName
+}
+''';
+      final res = await Process.run(
+        'powershell',
+        ['-NoProfile', '-STA', '-Command', psScript],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+
+      final selectedPath = res.stdout.toString().trim();
+      if (selectedPath.isEmpty) {
+        return {'success': false, 'cancelled': true};
+      }
+
+      final file = File(selectedPath);
+      if (!file.existsSync()) {
+        return {'success': false, 'error': 'الملف المختار غير موجود'};
+      }
+
+      final bytes = await file.readAsBytes();
+      final fileName = selectedPath.split(RegExp(r'[/\\]')).last;
+      return {
+        'success': true,
+        'fileName': fileName,
+        'filePath': selectedPath,
+        'bytes': bytes,
+      };
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
 }

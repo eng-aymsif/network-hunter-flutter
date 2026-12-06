@@ -434,7 +434,16 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
 
-    return Scaffold(
+    final bool shouldMinimizeOnBack = engine.isRunning || engine.isPaused;
+
+    return PopScope(
+      canPop: !shouldMinimizeOnBack,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && shouldMinimizeOnBack) {
+          NativeBridge.moveTaskToBack();
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
         title: const FittedBox(
@@ -716,6 +725,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             )
           : null,
+      ),
     );
   }
 }

@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -36,7 +38,9 @@ import java.util.Map;
 
 public class MainActivity extends FlutterActivity {
     private static final String CHANNEL = "com.example.networking/native";
+    private static final int REQUEST_PICK_EXCEL = 4109;
     private MethodChannel methodChannel;
+    private MethodChannel.Result pendingExcelPickResult;
     private BroadcastReceiver wifiNetworkReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
     private String lastBroadcastSsid = "";
@@ -163,12 +167,23 @@ public class MainActivity extends FlutterActivity {
                             String body = call.argument("body");
                             Boolean isError = call.argument("isError");
                             String alertType = call.argument("alertType");
+                            Boolean playSound = call.argument("playSound");
+                            String soundUri = call.argument("soundUri");
+                            Number volumeNum = call.argument("volume");
+                            Boolean muted = call.argument("muted");
+                            Boolean vibrate = call.argument("vibrate");
+                            float volume = volumeNum != null ? volumeNum.floatValue() : 1.0f;
                             HunterForegroundService.showHighPriorityAlertNotification(
                                 getApplicationContext(),
                                 title != null ? title : "تنبيه Network Hunter",
                                 body != null ? body : "",
                                 isError != null && isError,
-                                alertType != null ? alertType : ((isError != null && isError) ? "error" : "success")
+                                alertType != null ? alertType : ((isError != null && isError) ? "error" : "success"),
+                                playSound == null || playSound,
+                                soundUri,
+                                volume,
+                                muted != null && muted,
+                                vibrate == null || vibrate
                             );
                             result.success(true);
                             break;
@@ -189,6 +204,33 @@ public class MainActivity extends FlutterActivity {
                                 isError != null && isError
                             );
                             result.success(true);
+                            break;
+                        }
+                        case "playAlertSound": {
+                            Boolean isError = call.argument("isError");
+                            String soundUri = call.argument("soundUri");
+                            Number volumeNum = call.argument("volume");
+                            Boolean muted = call.argument("muted");
+                            Boolean vibrate = call.argument("vibrate");
+                            float volume = volumeNum != null ? volumeNum.floatValue() : 1.0f;
+                            HunterForegroundService.playAlertSound(
+                                getApplicationContext(),
+                                isError != null && isError,
+                                soundUri,
+                                volume,
+                                muted != null && muted,
+                                vibrate != null && vibrate
+                            );
+                            result.success(true);
+                            break;
+                        }
+                        case "stopAlertSound": {
+                            HunterForegroundService.stopAlertSound();
+                            result.success(true);
+                            break;
+                        }
+                        case "getSystemNotificationSounds": {
+                            result.success(getSystemNotificationSounds());
                             break;
                         }
                         case "isIgnoringBatteryOptimizations": {
@@ -233,11 +275,59 @@ public class MainActivity extends FlutterActivity {
                             result.success(opened);
                             break;
                         }
+                        case "pickExcelFile": {
+                            if (pendingExcelPickResult != null) {
+                                Map<String, Object> busy = new HashMap<>();
+                                busy.put("success", false);
+                                busy.put("error", "يوجد منتقي ملفات مفتوح بالفعل");
+                                result.success(busy);
+                                break;
+                            }
+                            pendingExcelPickResult = result;
+                            launchExcelFilePicker();
+                            break;
+                        }
+                        case "moveTaskToBack": {
+                            boolean moved = moveTaskToBack(true);
+                            result.success(moved);
+                            break;
+                        }
                         default:
                             result.notImplemented();
                             break;
                     }
                 });
+    }
+
+    private List<Map<String, String>> getSystemNotificationSounds() {
+        List<Map<String, String>> sounds = new ArrayList<>();
+        RingtoneManager manager = new RingtoneManager(getApplicationContext());
+        manager.setType(RingtoneManager.TYPE_NOTIFICATION);
+        Cursor cursor = null;
+        try {
+            cursor = manager.getCursor();
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    String title = cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX);
+                    Uri uri = manager.getRingtoneUri(cursor.getPosition());
+                    if (uri != null) {
+                        Map<String, String> item = new HashMap<>();
+                        item.put("title", title != null && !title.trim().isEmpty() ? title.trim() : "نغمة نظام");
+                        item.put("uri", uri.toString());
+                        sounds.add(item);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.e("MainActivity", "Error loading system notification sounds: " + e.getMessage());
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Exception ignored) {}
+            }
+        }
+        return sounds;
     }
 
     private void registerWifiListeners() {
@@ -461,6 +551,9 @@ public class MainActivity extends FlutterActivity {
                 }
             } catch (Exception ignored) {}
             networkCallback = null;
+        }
+        if (isFinishing()) {
+            stopHunterForegroundService();
         }
         super.onDestroy();
     }
@@ -855,5 +948,96 @@ public class MainActivity extends FlutterActivity {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private void launchExcelFilePicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            String[] mimeTypes = new String[] {
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.ms-excel",
+                "application/octet-stream"
+            };
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+            startActivityForResult(intent, REQUEST_PICK_EXCEL);
+        } catch (Exception e) {
+            if (pendingExcelPickResult != null) {
+                Map<String, Object> err = new HashMap<>();
+                err.put("success", false);
+                err.put("error", "تعذر فتح منتقي الملفات: " + e.getMessage());
+                pendingExcelPickResult.success(err);
+                pendingExcelPickResult = null;
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_PICK_EXCEL && pendingExcelPickResult != null) {
+            MethodChannel.Result callback = pendingExcelPickResult;
+            pendingExcelPickResult = null;
+
+            Map<String, Object> res = new HashMap<>();
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                res.put("success", false);
+                res.put("cancelled", true);
+                callback.success(res);
+                return;
+            }
+
+            Uri uri = data.getData();
+            String fileName = resolveDisplayName(uri);
+            try (java.io.InputStream is = getContentResolver().openInputStream(uri);
+                 java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+                if (is == null) {
+                    res.put("success", false);
+                    res.put("error", "تعذر قراءة الملف المختار");
+                    callback.success(res);
+                    return;
+                }
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = is.read(buffer)) != -1) {
+                    bos.write(buffer, 0, read);
+                }
+                res.put("success", true);
+                res.put("fileName", fileName);
+                res.put("bytes", bos.toByteArray());
+                callback.success(res);
+            } catch (Exception e) {
+                res.put("success", false);
+                res.put("error", "تعذر قراءة محتوى الملف: " + e.getMessage());
+                callback.success(res);
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    private String resolveDisplayName(Uri uri) {
+        String name = "imported.xlsx";
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, null, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String found = cursor.getString(idx);
+                    if (found != null && !found.trim().isEmpty()) {
+                        name = found.trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Exception ignored) {}
+            }
+        }
+        return name;
     }
 }
