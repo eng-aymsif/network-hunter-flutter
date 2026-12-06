@@ -1,6 +1,10 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:excel/excel.dart';
 import 'package:test/test.dart';
+import 'package:networking/core/utils/cards_excel_codec.dart';
 import 'package:networking/core/utils/number_formatter.dart';
+import 'package:networking/core/utils/settings_excel_codec.dart';
 import 'package:networking/data/datasources/hive_helper.dart';
 import 'package:networking/data/datasources/unban_service.dart';
 import 'package:networking/core/services/subscription_service.dart';
@@ -90,6 +94,56 @@ void main() {
       expect(restored.delayBetween, settings.delayBetween);
       expect(restored.useWebView, settings.useWebView);
       expect(restored.skipAlreadyTested, settings.skipAlreadyTested);
+
+      // Alert sound & vibration defaults
+      expect(settings.successSoundUri, '');
+      expect(settings.successSoundName, SettingsModel.defaultSoundLabel);
+      expect(settings.successSoundVolume, 1.0);
+      expect(settings.successSoundMuted, isFalse);
+      expect(settings.successVibrationEnabled, isTrue);
+      expect(settings.errorSoundUri, '');
+      expect(settings.errorSoundName, SettingsModel.defaultSoundLabel);
+      expect(settings.errorSoundVolume, 1.0);
+      expect(settings.errorSoundMuted, isFalse);
+      expect(settings.errorVibrationEnabled, isTrue);
+    });
+
+    test('alert sound and vibration copyWith, map serialization, and volume clamping', () {
+      final customized = SettingsModel().copyWith(
+        successSoundUri: 'content://media/internal/audio/media/42',
+        successSoundName: 'Aurora',
+        successSoundVolume: 0.65,
+        successSoundMuted: true,
+        successVibrationEnabled: false,
+        errorSoundUri: 'content://media/internal/audio/media/99',
+        errorSoundName: 'Beryllium',
+        errorSoundVolume: 1.5, // should clamp to 1.0
+        errorSoundMuted: false,
+        errorVibrationEnabled: true,
+      );
+
+      expect(customized.successSoundUri, 'content://media/internal/audio/media/42');
+      expect(customized.successSoundName, 'Aurora');
+      expect(customized.successSoundVolume, 0.65);
+      expect(customized.successSoundMuted, isTrue);
+      expect(customized.successVibrationEnabled, isFalse);
+      expect(customized.errorSoundUri, 'content://media/internal/audio/media/99');
+      expect(customized.errorSoundName, 'Beryllium');
+      expect(customized.errorSoundVolume, 1.0);
+      expect(customized.errorSoundMuted, isFalse);
+      expect(customized.errorVibrationEnabled, isTrue);
+
+      final restored = SettingsModel.fromMap(customized.toMap());
+      expect(restored.successSoundUri, customized.successSoundUri);
+      expect(restored.successSoundName, customized.successSoundName);
+      expect(restored.successSoundVolume, customized.successSoundVolume);
+      expect(restored.successSoundMuted, customized.successSoundMuted);
+      expect(restored.successVibrationEnabled, customized.successVibrationEnabled);
+      expect(restored.errorSoundUri, customized.errorSoundUri);
+      expect(restored.errorSoundName, customized.errorSoundName);
+      expect(restored.errorSoundVolume, customized.errorSoundVolume);
+      expect(restored.errorSoundMuted, customized.errorSoundMuted);
+      expect(restored.errorVibrationEnabled, customized.errorVibrationEnabled);
     });
   });
 
@@ -208,11 +262,34 @@ void main() {
       await helper.setState('last_tested_number', '555');
       expect(await helper.getState('last_tested_number'), '555');
 
-      final settings = SettingsModel(url: 'http://custom.com', startNumber: '777');
+      final settings = SettingsModel(
+        url: 'http://custom.com',
+        startNumber: '777',
+        successSoundUri: 'content://system/notif/1',
+        successSoundName: 'Chime',
+        successSoundVolume: 0.75,
+        successSoundMuted: false,
+        successVibrationEnabled: false,
+        errorSoundUri: 'content://system/notif/2',
+        errorSoundName: 'Alert',
+        errorSoundVolume: 0.4,
+        errorSoundMuted: true,
+        errorVibrationEnabled: true,
+      );
       await helper.saveSettings(settings);
       final loaded = await helper.loadSettings();
       expect(loaded.url, 'http://custom.com');
       expect(loaded.startNumber, '777');
+      expect(loaded.successSoundUri, 'content://system/notif/1');
+      expect(loaded.successSoundName, 'Chime');
+      expect(loaded.successSoundVolume, 0.75);
+      expect(loaded.successSoundMuted, isFalse);
+      expect(loaded.successVibrationEnabled, isFalse);
+      expect(loaded.errorSoundUri, 'content://system/notif/2');
+      expect(loaded.errorSoundName, 'Alert');
+      expect(loaded.errorSoundVolume, 0.4);
+      expect(loaded.errorSoundMuted, isTrue);
+      expect(loaded.errorVibrationEnabled, isTrue);
     });
 
     test('Subscription and anti-tamper timestamp storage', () async {
@@ -354,6 +431,162 @@ void main() {
       expect(loaded.autoLoginCheckInterval, 20);
 
       await helper.clearAllCards();
+    });
+
+    test('Cards Excel export/import round-trip, deduplication, and Hive batch import', () async {
+      final originalCards = [
+        CardModel(
+          cardNumber: '9001001',
+          loginUrl: 'http://10.0.0.1/status',
+          foundAt: '2026-12-06 01:15:30',
+          isUsed: false,
+          isAvailable: true,
+        ),
+        CardModel(
+          cardNumber: '9001002',
+          loginUrl: 'http://10.0.0.1/status',
+          foundAt: '2026-12-06 02:20:45',
+          isUsed: true,
+          isAvailable: false,
+        ),
+      ];
+
+      final bytes = CardsExcelCodec.encodeCardsToExcelBytes(originalCards);
+      expect(bytes, isNotNull);
+
+      final preview = CardsExcelCodec.parseCardsFromExcelBytes(
+        bytes!,
+        fileName: 'Hunted_Cards_test.xlsx',
+        defaultLoginUrl: 'http://a.com',
+        existingCardNumbers: {'9001002'}, // simulate already existing card
+      );
+
+      expect(preview.hasError, isFalse);
+      expect(preview.totalDataRows, 2);
+      expect(preview.newCardsCount, 1);
+      expect(preview.duplicateCount, 1);
+      expect(preview.invalidRowCount, 0);
+
+      final imported = preview.cardsToImport.first;
+      expect(imported.cardNumber, '9001001');
+      expect(imported.loginUrl, 'http://10.0.0.1/status');
+      expect(imported.foundAt, '2026-12-06 01:15:30');
+      expect(imported.isUsed, isFalse);
+      expect(imported.isAvailable, isTrue);
+
+      // Verify full batch import into Hive preserves fields and skips duplicates
+      final helper = HiveHelper.instance;
+      await helper.clearAllCards();
+      final fullPreview = CardsExcelCodec.parseCardsFromExcelBytes(
+        bytes,
+        fileName: 'Hunted_Cards_test.xlsx',
+        defaultLoginUrl: 'http://a.com',
+        existingCardNumbers: const {},
+      );
+      final firstRun = await helper.importCardsBatch(fullPreview.cardsToImport);
+      expect(firstRun['inserted'], 2);
+      expect(firstRun['skippedDuplicates'], 0);
+
+      final secondRun = await helper.importCardsBatch(fullPreview.cardsToImport);
+      expect(secondRun['inserted'], 0);
+      expect(secondRun['skippedDuplicates'], 2);
+
+      final stored = await helper.getAllFoundCards();
+      final c2 = stored.firstWhere((c) => c.cardNumber == '9001002');
+      expect(c2.isUsed, isTrue);
+      expect(c2.isAvailable, isFalse);
+      expect(c2.foundAt, '2026-12-06 02:20:45');
+
+      await helper.clearAllCards();
+    });
+
+    test('Cards Excel import fallback sheet, optional defaults, and in-file duplicates', () {
+      final excel = Excel.createExcel();
+      final sheet = excel['Sheet1']; // Different sheet name than 'سجل العمليات'
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0)).value =
+          TextCellValue('رقم الكرت (Number)');
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 1)).value =
+          TextCellValue('555001');
+      // Optional columns left empty on row 1
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 2)).value =
+          TextCellValue('555001'); // Duplicate inside same file
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 3)).value =
+          TextCellValue('http://only-url.com'); // Missing card number => invalid row
+
+      final encoded = Uint8List.fromList(excel.encode()!);
+      final fixedNow = DateTime(2026, 12, 6, 10, 30, 0);
+      final preview = CardsExcelCodec.parseCardsFromExcelBytes(
+        encoded,
+        fileName: 'custom.xlsx',
+        defaultLoginUrl: 'http://fallback.local',
+        existingCardNumbers: const {},
+        nowOverride: fixedNow,
+      );
+
+      expect(preview.hasError, isFalse);
+      expect(preview.newCardsCount, 1);
+      expect(preview.duplicateCount, 1);
+      expect(preview.invalidRowCount, 1);
+
+      final c = preview.cardsToImport.first;
+      expect(c.cardNumber, '555001');
+      expect(c.loginUrl, 'http://fallback.local');
+      expect(c.foundAt, '2026-12-06 10:30:00');
+      expect(c.isUsed, isFalse);
+      expect(c.isAvailable, isTrue);
+    });
+
+    test('Settings Excel export/import round-trip, validation, and enableExcelImportExport default', () async {
+      final defaults = SettingsModel();
+      expect(defaults.enableExcelImportExport, isFalse);
+
+      final customized = defaults.copyWith(
+        url: 'http://192.168.10.1',
+        startNumber: '7770001',
+        delayBetween: 12.5,
+        enableCardNotes: true,
+        enableExcelImportExport: true,
+      );
+
+      final bytes = SettingsExcelCodec.encodeSettingsToExcelBytes(customized);
+      expect(bytes, isNotNull);
+
+      final preview = SettingsExcelCodec.parseSettingsFromExcelBytes(
+        bytes!,
+        fileName: 'settings_backup.xlsx',
+        currentSettings: defaults,
+      );
+
+      expect(preview.hasError, isFalse);
+      expect(preview.recognizedCount, customized.toMap().length);
+      expect(preview.changedCount, 5);
+      expect(preview.mergedSettings.url, 'http://192.168.10.1');
+      expect(preview.mergedSettings.startNumber, '7770001');
+      expect(preview.mergedSettings.delayBetween, 12.5);
+      expect(preview.mergedSettings.enableCardNotes, isTrue);
+      expect(preview.mergedSettings.enableExcelImportExport, isTrue);
+
+      // Persist in Hive and reload
+      await HiveHelper.instance.saveSettings(preview.mergedSettings);
+      final reloaded = await HiveHelper.instance.loadSettings();
+      expect(reloaded.enableExcelImportExport, isTrue);
+      expect(reloaded.url, 'http://192.168.10.1');
+
+      // Importing a cards Excel file as settings must be rejected with clear error
+      final cardsBytes = CardsExcelCodec.encodeCardsToExcelBytes([
+        CardModel(
+          cardNumber: '12345',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-06 00:00:00',
+        ),
+      ])!;
+      final invalidPreview = SettingsExcelCodec.parseSettingsFromExcelBytes(
+        cardsBytes,
+        fileName: 'Hunted_Cards.xlsx',
+        currentSettings: defaults,
+      );
+      expect(invalidPreview.hasError, isTrue);
+      expect(invalidPreview.recognizedCount, 0);
     });
   });
 }
