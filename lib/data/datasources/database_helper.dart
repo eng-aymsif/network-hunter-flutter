@@ -18,12 +18,18 @@ class DatabaseHelper implements HunterDatabase {
   Future<bool> saveFoundCard(String cardNumber, String loginUrl, {String notes = ''}) =>
       _hive.saveFoundCard(cardNumber, loginUrl, notes: notes);
 
+  Future<Map<String, int>> importCardsBatch(List<CardModel> cards) =>
+      _hive.importCardsBatch(cards);
+
   Future<List<CardModel>> getAllFoundCards() => _hive.getAllFoundCards();
 
   Future<bool> toggleCardUsed(int cardId) => _hive.toggleCardUsed(cardId);
 
   Future<void> setCardUsedStatus(int cardId, bool isUsed) =>
       _hive.setCardUsedStatus(cardId, isUsed);
+
+  Future<void> setCardAvailability(int cardId, bool isAvailable) =>
+      _hive.setCardAvailability(cardId, isAvailable);
 
   Future<void> updateCardNotes(int cardId, String notes) =>
       _hive.updateCardNotes(cardId, notes);

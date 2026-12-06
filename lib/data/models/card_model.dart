@@ -25,6 +25,9 @@ class CardModel {
   @HiveField(6)
   final int priorityOrder;
 
+  @HiveField(7)
+  final bool isAvailable;
+
   CardModel({
     this.id,
     required this.cardNumber,
@@ -33,6 +36,7 @@ class CardModel {
     this.isUsed = false,
     this.notes = '',
     this.priorityOrder = 0,
+    this.isAvailable = true,
   });
 
   CardModel copyWith({
@@ -43,6 +47,7 @@ class CardModel {
     bool? isUsed,
     String? notes,
     int? priorityOrder,
+    bool? isAvailable,
   }) {
     return CardModel(
       id: id ?? this.id,
@@ -52,6 +57,7 @@ class CardModel {
       isUsed: isUsed ?? this.isUsed,
       notes: notes ?? this.notes,
       priorityOrder: priorityOrder ?? this.priorityOrder,
+      isAvailable: isAvailable ?? this.isAvailable,
     );
   }
 
@@ -64,6 +70,7 @@ class CardModel {
       'is_used': isUsed ? 1 : 0,
       'notes': notes,
       'priority_order': priorityOrder,
+      'is_available': isAvailable ? 1 : 0,
     };
   }
 
@@ -76,6 +83,9 @@ class CardModel {
       isUsed: (map['is_used'] as int? ?? 0) == 1,
       notes: map['notes'] as String? ?? '',
       priorityOrder: (map['priority_order'] as num?)?.toInt() ?? 0,
+      isAvailable: map['is_available'] == null
+          ? true
+          : (map['is_available'] as int) == 1,
     );
   }
 }

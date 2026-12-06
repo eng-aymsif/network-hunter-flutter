@@ -24,13 +24,14 @@ class CardModelAdapter extends TypeAdapter<CardModel> {
       loginUrl: fields[4] as String? ?? '',
       notes: fields[5] as String? ?? '',
       priorityOrder: (fields[6] as int?) ?? 0,
+      isAvailable: fields[7] as bool? ?? true,
     );
   }
 
   @override
   void write(BinaryWriter writer, CardModel obj) {
     writer
-      ..writeByte(7)
+      ..writeByte(8)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -44,7 +45,9 @@ class CardModelAdapter extends TypeAdapter<CardModel> {
       ..writeByte(5)
       ..write(obj.notes)
       ..writeByte(6)
-      ..write(obj.priorityOrder);
+      ..write(obj.priorityOrder)
+      ..writeByte(7)
+      ..write(obj.isAvailable);
   }
 
   @override

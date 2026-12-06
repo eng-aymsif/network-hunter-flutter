@@ -40,13 +40,28 @@ class SettingsModelAdapter extends TypeAdapter<SettingsModel> {
       skipAlreadyTested: fields[20] as bool? ?? false,
       autoLoginWithHuntedCards: fields[21] as bool? ?? false,
       autoLoginCheckInterval: fields[22] as int? ?? 15,
+      successSoundUri: fields[23] as String? ?? '',
+      successSoundName:
+          fields[24] as String? ?? SettingsModel.defaultSoundLabel,
+      successSoundVolume:
+          ((fields[25] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0).toDouble(),
+      successSoundMuted: fields[26] as bool? ?? false,
+      successVibrationEnabled: fields[27] as bool? ?? true,
+      errorSoundUri: fields[28] as String? ?? '',
+      errorSoundName: fields[29] as String? ?? SettingsModel.defaultSoundLabel,
+      errorSoundVolume:
+          ((fields[30] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0).toDouble(),
+      errorSoundMuted: fields[31] as bool? ?? false,
+      errorVibrationEnabled: fields[32] as bool? ?? true,
+      enableCardNotes: fields[33] as bool? ?? false,
+      enableExcelImportExport: fields[34] as bool? ?? false,
     );
   }
 
   @override
   void write(BinaryWriter writer, SettingsModel obj) {
     writer
-      ..writeByte(23)
+      ..writeByte(35)
       ..writeByte(0)
       ..write(obj.url)
       ..writeByte(1)
@@ -92,7 +107,31 @@ class SettingsModelAdapter extends TypeAdapter<SettingsModel> {
       ..writeByte(21)
       ..write(obj.autoLoginWithHuntedCards)
       ..writeByte(22)
-      ..write(obj.autoLoginCheckInterval);
+      ..write(obj.autoLoginCheckInterval)
+      ..writeByte(23)
+      ..write(obj.successSoundUri)
+      ..writeByte(24)
+      ..write(obj.successSoundName)
+      ..writeByte(25)
+      ..write(obj.successSoundVolume)
+      ..writeByte(26)
+      ..write(obj.successSoundMuted)
+      ..writeByte(27)
+      ..write(obj.successVibrationEnabled)
+      ..writeByte(28)
+      ..write(obj.errorSoundUri)
+      ..writeByte(29)
+      ..write(obj.errorSoundName)
+      ..writeByte(30)
+      ..write(obj.errorSoundVolume)
+      ..writeByte(31)
+      ..write(obj.errorSoundMuted)
+      ..writeByte(32)
+      ..write(obj.errorVibrationEnabled)
+      ..writeByte(33)
+      ..write(obj.enableCardNotes)
+      ..writeByte(34)
+      ..write(obj.enableExcelImportExport);
   }
 
   @override

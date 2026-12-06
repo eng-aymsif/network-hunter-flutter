@@ -131,6 +131,56 @@ class HiveHelper implements HunterDatabase {
     }
   }
 
+  /// استيراد دفعة من الكروت مع الحفاظ على كامل بياناتها وتخطي المكررات تلقائياً
+  Future<Map<String, int>> importCardsBatch(List<CardModel> cards) async {
+    await _ensureInitialized();
+
+    final existingNumbers = <String>{
+      for (final c in _foundCardsBox.values) c.cardNumber.trim(),
+    };
+
+    int maxPriority = 0;
+    for (final existing in _foundCardsBox.values) {
+      if (existing.priorityOrder > maxPriority) {
+        maxPriority = existing.priorityOrder;
+      }
+    }
+
+    int inserted = 0;
+    int skippedDuplicates = 0;
+
+    for (final raw in cards) {
+      final number = raw.cardNumber.trim();
+      if (number.isEmpty) continue;
+
+      if (existingNumbers.contains(number)) {
+        skippedDuplicates++;
+        continue;
+      }
+
+      maxPriority++;
+      final cardToSave = CardModel(
+        cardNumber: number,
+        loginUrl: raw.loginUrl,
+        foundAt: raw.foundAt,
+        isUsed: raw.isUsed,
+        notes: raw.notes,
+        priorityOrder: maxPriority,
+        isAvailable: raw.isAvailable,
+      );
+
+      final key = await _foundCardsBox.add(cardToSave);
+      await _foundCardsBox.put(key, cardToSave.copyWith(id: key));
+      existingNumbers.add(number);
+      inserted++;
+    }
+
+    return {
+      'inserted': inserted,
+      'skippedDuplicates': skippedDuplicates,
+    };
+  }
+
   Future<List<CardModel>> getAllFoundCards() async {
     await _ensureInitialized();
     // قراءة البيانات من الـ Box وترتيبها من الأحدث للأقدم
@@ -155,6 +205,14 @@ class HiveHelper implements HunterDatabase {
     final card = _foundCardsBox.get(cardId);
     if (card != null) {
       await _foundCardsBox.put(cardId, card.copyWith(isUsed: isUsed));
+    }
+  }
+
+  Future<void> setCardAvailability(int cardId, bool isAvailable) async {
+    await _ensureInitialized();
+    final card = _foundCardsBox.get(cardId);
+    if (card != null) {
+      await _foundCardsBox.put(cardId, card.copyWith(isAvailable: isAvailable));
     }
   }
 

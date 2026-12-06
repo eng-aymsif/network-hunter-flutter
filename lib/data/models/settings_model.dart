@@ -73,6 +73,44 @@ class SettingsModel {
   @HiveField(22)
   final int autoLoginCheckInterval;
 
+  @HiveField(23)
+  final String successSoundUri;
+
+  @HiveField(24)
+  final String successSoundName;
+
+  @HiveField(25)
+  final double successSoundVolume;
+
+  @HiveField(26)
+  final bool successSoundMuted;
+
+  @HiveField(27)
+  final bool successVibrationEnabled;
+
+  @HiveField(28)
+  final String errorSoundUri;
+
+  @HiveField(29)
+  final String errorSoundName;
+
+  @HiveField(30)
+  final double errorSoundVolume;
+
+  @HiveField(31)
+  final bool errorSoundMuted;
+
+  @HiveField(32)
+  final bool errorVibrationEnabled;
+
+  @HiveField(33)
+  final bool enableCardNotes;
+
+  @HiveField(34)
+  final bool enableExcelImportExport;
+
+  static const String defaultSoundLabel = 'الصوت الافتراضي للتطبيق';
+
   SettingsModel({
     this.url = 'http://a.com',
     this.loginPath = '/login',
@@ -97,6 +135,18 @@ class SettingsModel {
     this.skipAlreadyTested = false,
     this.autoLoginWithHuntedCards = false,
     this.autoLoginCheckInterval = 15,
+    this.successSoundUri = '',
+    this.successSoundName = defaultSoundLabel,
+    this.successSoundVolume = 1.0,
+    this.successSoundMuted = false,
+    this.successVibrationEnabled = true,
+    this.errorSoundUri = '',
+    this.errorSoundName = defaultSoundLabel,
+    this.errorSoundVolume = 1.0,
+    this.errorSoundMuted = false,
+    this.errorVibrationEnabled = true,
+    this.enableCardNotes = false,
+    this.enableExcelImportExport = false,
   });
 
   SettingsModel copyWith({
@@ -123,6 +173,18 @@ class SettingsModel {
     bool? skipAlreadyTested,
     bool? autoLoginWithHuntedCards,
     int? autoLoginCheckInterval,
+    String? successSoundUri,
+    String? successSoundName,
+    double? successSoundVolume,
+    bool? successSoundMuted,
+    bool? successVibrationEnabled,
+    String? errorSoundUri,
+    String? errorSoundName,
+    double? errorSoundVolume,
+    bool? errorSoundMuted,
+    bool? errorVibrationEnabled,
+    bool? enableCardNotes,
+    bool? enableExcelImportExport,
   }) {
     return SettingsModel(
       url: url ?? this.url,
@@ -150,6 +212,25 @@ class SettingsModel {
           autoLoginWithHuntedCards ?? this.autoLoginWithHuntedCards,
       autoLoginCheckInterval:
           autoLoginCheckInterval ?? this.autoLoginCheckInterval,
+      successSoundUri: successSoundUri ?? this.successSoundUri,
+      successSoundName: successSoundName ?? this.successSoundName,
+      successSoundVolume: (successSoundVolume ?? this.successSoundVolume)
+          .clamp(0.0, 1.0)
+          .toDouble(),
+      successSoundMuted: successSoundMuted ?? this.successSoundMuted,
+      successVibrationEnabled:
+          successVibrationEnabled ?? this.successVibrationEnabled,
+      errorSoundUri: errorSoundUri ?? this.errorSoundUri,
+      errorSoundName: errorSoundName ?? this.errorSoundName,
+      errorSoundVolume: (errorSoundVolume ?? this.errorSoundVolume)
+          .clamp(0.0, 1.0)
+          .toDouble(),
+      errorSoundMuted: errorSoundMuted ?? this.errorSoundMuted,
+      errorVibrationEnabled:
+          errorVibrationEnabled ?? this.errorVibrationEnabled,
+      enableCardNotes: enableCardNotes ?? this.enableCardNotes,
+      enableExcelImportExport:
+          enableExcelImportExport ?? this.enableExcelImportExport,
     );
   }
 
@@ -178,6 +259,18 @@ class SettingsModel {
       'SKIP_ALREADY_TESTED': skipAlreadyTested ? '1' : '0',
       'AUTO_LOGIN_WITH_HUNTED_CARDS': autoLoginWithHuntedCards ? '1' : '0',
       'AUTO_LOGIN_CHECK_INTERVAL': autoLoginCheckInterval.toString(),
+      'SUCCESS_SOUND_URI': successSoundUri,
+      'SUCCESS_SOUND_NAME': successSoundName,
+      'SUCCESS_SOUND_VOLUME': successSoundVolume.toString(),
+      'SUCCESS_SOUND_MUTED': successSoundMuted ? '1' : '0',
+      'SUCCESS_VIBRATION_ENABLED': successVibrationEnabled ? '1' : '0',
+      'ERROR_SOUND_URI': errorSoundUri,
+      'ERROR_SOUND_NAME': errorSoundName,
+      'ERROR_SOUND_VOLUME': errorSoundVolume.toString(),
+      'ERROR_SOUND_MUTED': errorSoundMuted ? '1' : '0',
+      'ERROR_VIBRATION_ENABLED': errorVibrationEnabled ? '1' : '0',
+      'ENABLE_CARD_NOTES': enableCardNotes ? '1' : '0',
+      'ENABLE_EXCEL_IMPORT_EXPORT': enableExcelImportExport ? '1' : '0',
     };
   }
 
@@ -227,6 +320,23 @@ class SettingsModel {
           parseBool(map['AUTO_LOGIN_WITH_HUNTED_CARDS'], false),
       autoLoginCheckInterval:
           parseInt(map['AUTO_LOGIN_CHECK_INTERVAL'], 15),
+      successSoundUri: map['SUCCESS_SOUND_URI']?.toString() ?? '',
+      successSoundName:
+          map['SUCCESS_SOUND_NAME']?.toString() ?? defaultSoundLabel,
+      successSoundVolume:
+          parseDouble(map['SUCCESS_SOUND_VOLUME'], 1.0).clamp(0.0, 1.0).toDouble(),
+      successSoundMuted: parseBool(map['SUCCESS_SOUND_MUTED'], false),
+      successVibrationEnabled:
+          parseBool(map['SUCCESS_VIBRATION_ENABLED'], true),
+      errorSoundUri: map['ERROR_SOUND_URI']?.toString() ?? '',
+      errorSoundName: map['ERROR_SOUND_NAME']?.toString() ?? defaultSoundLabel,
+      errorSoundVolume:
+          parseDouble(map['ERROR_SOUND_VOLUME'], 1.0).clamp(0.0, 1.0).toDouble(),
+      errorSoundMuted: parseBool(map['ERROR_SOUND_MUTED'], false),
+      errorVibrationEnabled: parseBool(map['ERROR_VIBRATION_ENABLED'], true),
+      enableCardNotes: parseBool(map['ENABLE_CARD_NOTES'], false),
+      enableExcelImportExport:
+          parseBool(map['ENABLE_EXCEL_IMPORT_EXPORT'], false),
     );
   }
 }
