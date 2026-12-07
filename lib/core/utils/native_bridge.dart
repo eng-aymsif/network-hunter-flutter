@@ -251,6 +251,21 @@ class NativeBridge {
     }
   }
 
+  /// اختيار ملف نسخة احتياطية JSON (.json) من الجهاز (أندرويد + ويندوز + ويب) وإرجاع اسمه وبايتاته
+  static Future<Map<String, dynamic>> pickJsonFile() async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) {
+      return await PlatformEnv.pickJsonFile();
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'pickJsonFile',
+      );
+      return res ?? {'success': false, 'cancelled': true};
+    } catch (e) {
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
   /// إبقاء الشاشة مفعلة أثناء الفحص لمنع سكون المعالج
   static Future<void> setKeepScreenOn(bool enable) async {
     if (PlatformEnv.isWindows || PlatformEnv.isWeb) return;

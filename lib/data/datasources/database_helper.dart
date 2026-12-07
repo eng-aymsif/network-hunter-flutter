@@ -76,4 +76,10 @@ class DatabaseHelper implements HunterDatabase {
   Future<TestedCardModel?> getLastTestedCard() => _hive.getLastTestedCard();
 
   Future<void> clearAllTestedCards() => _hive.clearAllTestedCards();
+
+  Future<Map<String, dynamic>> exportFullBackupMap() =>
+      _hive.exportFullBackupMap();
+
+  Future<void> restoreFullBackupMap(Map<String, dynamic> boxesData) =>
+      _hive.restoreFullBackupMap(boxesData);
 }

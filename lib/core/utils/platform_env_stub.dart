@@ -55,4 +55,9 @@ class PlatformEnv {
     'success': false,
     'cancelled': true,
   };
+
+  static Future<Map<String, dynamic>> pickJsonFile() async => {
+    'success': false,
+    'cancelled': true,
+  };
 }

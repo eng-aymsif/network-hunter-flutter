@@ -57,9 +57,6 @@ class HiveHelper implements HunterDatabase {
     if (!Hive.isAdapterRegistered(0)) {
       Hive.registerAdapter(CardModelAdapter());
     }
-    if (!Hive.isAdapterRegistered(1)) {
-      Hive.registerAdapter(SettingsModelAdapter());
-    }
     if (!Hive.isAdapterRegistered(2)) {
       Hive.registerAdapter(TestedCardModelAdapter());
     }
@@ -419,5 +416,123 @@ class HiveHelper implements HunterDatabase {
     if (versionCode > current) {
       await _subscriptionBox.put('highest_installed_version_code', versionCode);
     }
+  }
+
+  // ===========================================================================
+  // النسخ الاحتياطي الكامل والاستعادة لجميع صناديق Hive (Full Backup & Restore)
+  // ===========================================================================
+
+  /// تصدير كامل محتويات الصناديق الـ 5 في خريطة موحدة قابلة للتحويل إلى JSON
+  Future<Map<String, dynamic>> exportFullBackupMap() async {
+    await _ensureInitialized();
+
+    final foundCards = <Map<String, dynamic>>[];
+    for (final key in _foundCardsBox.keys) {
+      final card = _foundCardsBox.get(key);
+      if (card == null) continue;
+      final effectiveCard = (key is int && card.id != key)
+          ? card.copyWith(id: key)
+          : card;
+      foundCards.add(effectiveCard.toMap());
+    }
+
+    final testedCards = <Map<String, dynamic>>[];
+    for (final key in _testedCardsBox.keys) {
+      final card = _testedCardsBox.get(key);
+      if (card == null) continue;
+      final effectiveCard = (key is int && card.id != key)
+          ? card.copyWith(id: key)
+          : card;
+      testedCards.add(effectiveCard.toMap());
+    }
+
+    final settingsMap = <String, dynamic>{};
+    for (final key in _settingsBox.keys) {
+      settingsMap[key.toString()] = _settingsBox.get(key);
+    }
+
+    final hunterStateMap = <String, dynamic>{};
+    for (final key in _hunterStateBox.keys) {
+      hunterStateMap[key.toString()] = _hunterStateBox.get(key);
+    }
+
+    final subscriptionMap = <String, dynamic>{};
+    for (final key in _subscriptionBox.keys) {
+      subscriptionMap[key.toString()] = _subscriptionBox.get(key);
+    }
+
+    return {
+      foundCardsBoxName: foundCards,
+      testedCardsBoxName: testedCards,
+      settingsBoxName: settingsMap,
+      hunterStateBoxName: hunterStateMap,
+      subscriptionBoxName: subscriptionMap,
+    };
+  }
+
+  /// استبدال كامل محتويات الصناديق الـ 5 من بيانات نسخة احتياطية مفحوصة
+  Future<void> restoreFullBackupMap(Map<String, dynamic> boxesData) async {
+    await _ensureInitialized();
+
+    await _foundCardsBox.clear();
+    await _testedCardsBox.clear();
+    await _settingsBox.clear();
+    await _hunterStateBox.clear();
+    await _subscriptionBox.clear();
+
+    final rawFound = boxesData[foundCardsBoxName];
+    if (rawFound is List) {
+      for (final item in rawFound) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final card = CardModel.fromMap(map);
+        final id = card.id;
+        if (id != null && id >= 0 && id <= 0xFFFFFFFF) {
+          await _foundCardsBox.put(id, card.copyWith(id: id));
+        } else {
+          final key = await _foundCardsBox.add(card);
+          await _foundCardsBox.put(key, card.copyWith(id: key));
+        }
+      }
+    }
+
+    final rawTested = boxesData[testedCardsBoxName];
+    if (rawTested is List) {
+      for (final item in rawTested) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final card = TestedCardModel.fromMap(map);
+        final id = card.id;
+        if (id != null && id >= 0 && id <= 0xFFFFFFFF) {
+          await _testedCardsBox.put(id, card.copyWith(id: id));
+        } else {
+          final key = await _testedCardsBox.add(card);
+          await _testedCardsBox.put(key, card.copyWith(id: key));
+        }
+      }
+    }
+
+    final rawSettings = boxesData[settingsBoxName];
+    if (rawSettings is Map) {
+      for (final entry in rawSettings.entries) {
+        await _settingsBox.put(entry.key.toString(), entry.value);
+      }
+    }
+
+    final rawHunterState = boxesData[hunterStateBoxName];
+    if (rawHunterState is Map) {
+      for (final entry in rawHunterState.entries) {
+        await _hunterStateBox.put(entry.key.toString(), entry.value);
+      }
+    }
+
+    final rawSubscription = boxesData[subscriptionBoxName];
+    if (rawSubscription is Map) {
+      for (final entry in rawSubscription.entries) {
+        await _subscriptionBox.put(entry.key.toString(), entry.value);
+      }
+    }
+
+    _populateCaches();
   }
 }

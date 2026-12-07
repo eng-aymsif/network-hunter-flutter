@@ -39,8 +39,10 @@ import java.util.Map;
 public class MainActivity extends FlutterActivity {
     private static final String CHANNEL = "com.example.networking/native";
     private static final int REQUEST_PICK_EXCEL = 4109;
+    private static final int REQUEST_PICK_JSON = 4110;
     private MethodChannel methodChannel;
     private MethodChannel.Result pendingExcelPickResult;
+    private MethodChannel.Result pendingJsonPickResult;
     private BroadcastReceiver wifiNetworkReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
     private String lastBroadcastSsid = "";
@@ -285,6 +287,18 @@ public class MainActivity extends FlutterActivity {
                             }
                             pendingExcelPickResult = result;
                             launchExcelFilePicker();
+                            break;
+                        }
+                        case "pickJsonFile": {
+                            if (pendingJsonPickResult != null) {
+                                Map<String, Object> busy = new HashMap<>();
+                                busy.put("success", false);
+                                busy.put("error", "يوجد منتقي ملفات مفتوح بالفعل");
+                                result.success(busy);
+                                break;
+                            }
+                            pendingJsonPickResult = result;
+                            launchJsonFilePicker();
                             break;
                         }
                         case "moveTaskToBack": {
@@ -973,11 +987,41 @@ public class MainActivity extends FlutterActivity {
         }
     }
 
+    private void launchJsonFilePicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            String[] mimeTypes = new String[] {
+                "application/json",
+                "text/plain",
+                "application/octet-stream"
+            };
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+            startActivityForResult(intent, REQUEST_PICK_JSON);
+        } catch (Exception e) {
+            if (pendingJsonPickResult != null) {
+                Map<String, Object> err = new HashMap<>();
+                err.put("success", false);
+                err.put("error", "تعذر فتح منتقي الملفات: " + e.getMessage());
+                pendingJsonPickResult.success(err);
+                pendingJsonPickResult = null;
+            }
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == REQUEST_PICK_EXCEL && pendingExcelPickResult != null) {
-            MethodChannel.Result callback = pendingExcelPickResult;
-            pendingExcelPickResult = null;
+        if ((requestCode == REQUEST_PICK_EXCEL && pendingExcelPickResult != null)
+                || (requestCode == REQUEST_PICK_JSON && pendingJsonPickResult != null)) {
+            MethodChannel.Result callback;
+            if (requestCode == REQUEST_PICK_EXCEL) {
+                callback = pendingExcelPickResult;
+                pendingExcelPickResult = null;
+            } else {
+                callback = pendingJsonPickResult;
+                pendingJsonPickResult = null;
+            }
 
             Map<String, Object> res = new HashMap<>();
             if (resultCode != RESULT_OK || data == null || data.getData() == null) {

@@ -60,6 +60,17 @@ class SubscriptionService {
     return null;
   }
 
+  /// إعادة تحميل بيانات الاشتراك ومعرّف الجهاز من Hive بعد استعادة نسخة احتياطية
+  SubscriptionModel? reloadLocalSubscription() {
+    _currentSubscription = null;
+    _cachedDeviceId = null;
+    final savedId = HiveHelper.instance.getSubscriptionValue('device_id');
+    if (savedId != null && savedId.toString().trim().isNotEmpty) {
+      _cachedDeviceId = savedId.toString().trim();
+    }
+    return getLocalSubscription();
+  }
+
   /// الحصول على معرف فريد ومستقر للجهاز (Device ID)
   Future<String> getDeviceId() async {
     if (_cachedDeviceId != null && _cachedDeviceId!.isNotEmpty) {
