@@ -1164,12 +1164,20 @@ class HunterEngine {
     required String loginUrl,
     required String username,
   }) async {
+    final speedFieldName = config.speedField.trim().isNotEmpty
+        ? config.speedField.trim()
+        : SettingsModel.defaultSpeedField;
+    final effectiveSpeed =
+        config.enableConnectionSpeed ? config.connectionSpeedValue.trim() : '';
+
     if (config.useWebView && browserController != null) {
       final success = await browserController!.submitCredentials(
         username: username,
         password: config.customPassword,
         usernameField: config.usernameField,
         passwordField: config.passwordField,
+        speedField: speedFieldName,
+        speedValue: effectiveSpeed,
         injectSaleem: config.injectSaleem,
         injectSaveUsername: config.injectSaveUsername,
         usePopupSubmit: config.usePopupSubmit,
@@ -1181,6 +1189,12 @@ class HunterEngine {
       final Map<String, dynamic> data = {config.usernameField: username};
       if (config.customPassword.isNotEmpty) {
         data[config.passwordField] = config.customPassword;
+      }
+      if (effectiveSpeed.isNotEmpty) {
+        data[speedFieldName] = effectiveSpeed;
+        if (speedFieldName.toLowerCase() != 'domain') {
+          data['domain'] = effectiveSpeed;
+        }
       }
 
       // إرسال طلب POST وحفظ الاستجابة للتحقق منها في الخطوة التالية دون تكرار

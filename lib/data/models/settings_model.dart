@@ -1,115 +1,46 @@
-import 'package:hive/hive.dart';
-
-part 'settings_model.g.dart';
-
-@HiveType(typeId: 1)
 class SettingsModel {
-  @HiveField(0)
   final String url;
-
-  @HiveField(1)
   final String loginPath;
-
-  @HiveField(2)
   final String logoutPath;
-
-  @HiveField(3)
   final String startNumber;
-
-  @HiveField(4)
   final int maxAttempts;
-
-  @HiveField(5)
   final double delayBetween;
-
-  @HiveField(6)
   final int navTimeout;
-
-  @HiveField(7)
   final double postNavWait;
-
-  @HiveField(8)
   final bool unbanOnError;
-
-  @HiveField(9)
   final int unbanMaxRetries;
-
-  @HiveField(10)
   final double unbanCooldown;
-
-  @HiveField(11)
   final int maxConsecutiveErrors;
-
-  @HiveField(12)
   final String usernameField;
-
-  @HiveField(13)
   final String passwordField;
-
-  @HiveField(14)
   final String customPassword;
-
-  @HiveField(15)
   final bool useWebView;
-
-  @HiveField(16)
   final bool injectSaleem;
-
-  @HiveField(17)
   final bool injectSaveUsername;
-
-  @HiveField(18)
   final bool usePopupSubmit;
-
-  @HiveField(19)
   final bool resumeSaved;
-
-  @HiveField(20)
   final bool skipAlreadyTested;
-
-  @HiveField(21)
   final bool autoLoginWithHuntedCards;
-
-  @HiveField(22)
   final int autoLoginCheckInterval;
-
-  @HiveField(23)
   final String successSoundUri;
-
-  @HiveField(24)
   final String successSoundName;
-
-  @HiveField(25)
   final double successSoundVolume;
-
-  @HiveField(26)
   final bool successSoundMuted;
-
-  @HiveField(27)
   final bool successVibrationEnabled;
-
-  @HiveField(28)
   final String errorSoundUri;
-
-  @HiveField(29)
   final String errorSoundName;
-
-  @HiveField(30)
   final double errorSoundVolume;
-
-  @HiveField(31)
   final bool errorSoundMuted;
-
-  @HiveField(32)
   final bool errorVibrationEnabled;
-
-  @HiveField(33)
   final bool enableCardNotes;
-
-  @HiveField(34)
   final bool enableExcelImportExport;
+  final bool enableConnectionSpeed;
+  final String connectionSpeedValue;
+  final String speedField;
 
   static const String defaultSoundLabel = 'الصوت الافتراضي للتطبيق';
+  static const String defaultConnectionSpeed = '256k/768k';
+  static const String defaultSpeedField = 'speed';
 
   SettingsModel({
     this.url = 'http://a.com',
@@ -147,6 +78,9 @@ class SettingsModel {
     this.errorVibrationEnabled = true,
     this.enableCardNotes = false,
     this.enableExcelImportExport = false,
+    this.enableConnectionSpeed = false,
+    this.connectionSpeedValue = defaultConnectionSpeed,
+    this.speedField = defaultSpeedField,
   });
 
   SettingsModel copyWith({
@@ -185,6 +119,9 @@ class SettingsModel {
     bool? errorVibrationEnabled,
     bool? enableCardNotes,
     bool? enableExcelImportExport,
+    bool? enableConnectionSpeed,
+    String? connectionSpeedValue,
+    String? speedField,
   }) {
     return SettingsModel(
       url: url ?? this.url,
@@ -231,6 +168,10 @@ class SettingsModel {
       enableCardNotes: enableCardNotes ?? this.enableCardNotes,
       enableExcelImportExport:
           enableExcelImportExport ?? this.enableExcelImportExport,
+      enableConnectionSpeed:
+          enableConnectionSpeed ?? this.enableConnectionSpeed,
+      connectionSpeedValue: connectionSpeedValue ?? this.connectionSpeedValue,
+      speedField: speedField ?? this.speedField,
     );
   }
 
@@ -271,6 +212,9 @@ class SettingsModel {
       'ERROR_VIBRATION_ENABLED': errorVibrationEnabled ? '1' : '0',
       'ENABLE_CARD_NOTES': enableCardNotes ? '1' : '0',
       'ENABLE_EXCEL_IMPORT_EXPORT': enableExcelImportExport ? '1' : '0',
+      'ENABLE_CONNECTION_SPEED': enableConnectionSpeed ? '1' : '0',
+      'CONNECTION_SPEED_VALUE': connectionSpeedValue,
+      'SPEED_FIELD': speedField,
     };
   }
 
@@ -337,6 +281,10 @@ class SettingsModel {
       enableCardNotes: parseBool(map['ENABLE_CARD_NOTES'], false),
       enableExcelImportExport:
           parseBool(map['ENABLE_EXCEL_IMPORT_EXPORT'], false),
+      enableConnectionSpeed: parseBool(map['ENABLE_CONNECTION_SPEED'], false),
+      connectionSpeedValue:
+          map['CONNECTION_SPEED_VALUE']?.toString() ?? defaultConnectionSpeed,
+      speedField: map['SPEED_FIELD']?.toString() ?? defaultSpeedField,
     );
   }
 }

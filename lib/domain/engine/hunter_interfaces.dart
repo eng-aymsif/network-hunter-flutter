@@ -113,6 +113,8 @@ abstract class HunterBrowserController {
     required String password,
     required String usernameField,
     required String passwordField,
+    String speedField = 'speed',
+    String speedValue = '',
     bool injectSaleem = true,
     bool injectSaveUsername = true,
     bool usePopupSubmit = true,

@@ -252,11 +252,18 @@ class FlutterHunterBrowserController implements HunterBrowserController {
     required String password,
     required String usernameField,
     required String passwordField,
+    String speedField = 'speed',
+    String speedValue = '',
     bool injectSaleem = true,
     bool injectSaveUsername = true,
     bool usePopupSubmit = true,
   }) async {
     if (_controller == null) return false;
+
+    final encodedSpeedField = jsonEncode(
+      speedField.trim().isNotEmpty ? speedField.trim() : 'speed',
+    );
+    final encodedSpeedValue = jsonEncode(speedValue.trim());
 
     final jsSubmit = '''
       (function() {
@@ -281,6 +288,47 @@ class FlutterHunterBrowserController implements HunterBrowserController {
             p.dispatchEvent(new Event('change', { bubbles: true }));
           }
         }
+
+        // دالة مساعدة لتطبيق سرعة الاستخدام (راديو أو حقل + copyTextValue + domain)
+        function applyConfiguredSpeed() {
+          var sField = $encodedSpeedField;
+          var sVal = $encodedSpeedValue;
+          if (!sVal || sVal.length === 0) return;
+          try {
+            var radios = document.querySelectorAll('input[type="radio"][name="' + sField + '"], input[type="radio"]#' + sField);
+            var matchedRadio = null;
+            for (var i = 0; i < radios.length; i++) {
+              if (radios[i].value === sVal) {
+                matchedRadio = radios[i];
+                break;
+              }
+            }
+            if (matchedRadio) {
+              matchedRadio.checked = true;
+              matchedRadio.click();
+              matchedRadio.dispatchEvent(new Event('change', { bubbles: true }));
+            } else {
+              var speedEl = document.querySelector('select[name="' + sField + '"]') ||
+                            document.querySelector('input[name="' + sField + '"]');
+              if (speedEl) {
+                speedEl.value = sVal;
+                speedEl.dispatchEvent(new Event('input', { bubbles: true }));
+                speedEl.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+            }
+            if (typeof copyTextValue === 'function') {
+              copyTextValue(sVal);
+            }
+            var domainEl = document.querySelector('input[name="domain"]') ||
+                           document.getElementById('domain');
+            if (domainEl && (!domainEl.value || domainEl.value !== sVal)) {
+              domainEl.value = sVal;
+              domainEl.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          } catch(e) {}
+        }
+
+        applyConfiguredSpeed();
 
         // 1. استدعاء دالة saveUsername() إن كان الخيار مفعلاً
         if ($injectSaveUsername) {
@@ -309,6 +357,7 @@ class FlutterHunterBrowserController implements HunterBrowserController {
           if (popup) popup.style.display = 'block';
 
           setTimeout(function() {
+            applyConfiguredSpeed();
             var sub = document.querySelector('#popup input[type="submit"]') ||
                       document.querySelector('input[type="submit"]') ||
                       document.querySelector('button[type="submit"]');
