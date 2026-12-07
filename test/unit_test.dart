@@ -2,9 +2,12 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import 'package:test/test.dart';
+import 'package:networking/core/services/portal_session_service.dart';
 import 'package:networking/core/utils/cards_excel_codec.dart';
+import 'package:networking/core/utils/excel_cell_utils.dart';
 import 'package:networking/core/utils/number_formatter.dart';
 import 'package:networking/core/utils/settings_excel_codec.dart';
+import 'package:networking/presentation/providers/cards_provider.dart';
 import 'package:networking/data/datasources/hive_helper.dart';
 import 'package:networking/data/datasources/unban_service.dart';
 import 'package:networking/core/services/subscription_service.dart';
@@ -587,6 +590,212 @@ void main() {
       );
       expect(invalidPreview.hasError, isTrue);
       expect(invalidPreview.recognizedCount, 0);
+    });
+
+    test('Positional Excel import ignores arbitrary header names and supports skipFirstRow toggle', () {
+      final excel = Excel.createExcel();
+      final sheet = excel['Sheet1'];
+      // Arbitrary column header names that do NOT match any known header keywords
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0)).value =
+          TextCellValue('العمود_أ');
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 0)).value =
+          TextCellValue('العمود_ب');
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: 0)).value =
+          TextCellValue('العمود_ج');
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 1)).value =
+          TextCellValue('8880001');
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 1)).value =
+          TextCellValue('http://portal.local');
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: 1)).value =
+          IntCellValue(1);
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: 1)).value =
+          TextCellValue('غير متاح');
+
+      final bytes = Uint8List.fromList(excel.encode()!);
+
+      // With skipFirstRow: true => skips row 0 regardless of header text
+      final withHeaderSkip = CardsExcelCodec.parseCardsFromExcelBytes(
+        bytes,
+        fileName: 'arbitrary_headers.xlsx',
+        defaultLoginUrl: 'http://a.com',
+        existingCardNumbers: const {},
+        skipFirstRow: true,
+      );
+      expect(withHeaderSkip.hasError, isFalse);
+      expect(withHeaderSkip.newCardsCount, 1);
+      expect(withHeaderSkip.cardsToImport.first.cardNumber, '8880001');
+      expect(withHeaderSkip.cardsToImport.first.loginUrl, 'http://portal.local');
+      expect(withHeaderSkip.cardsToImport.first.isUsed, isTrue);
+      expect(withHeaderSkip.cardsToImport.first.isAvailable, isFalse);
+
+      // With skipFirstRow: false => imports row 0 as data too
+      final withoutHeaderSkip = CardsExcelCodec.parseCardsFromExcelBytes(
+        bytes,
+        fileName: 'no_headers.xlsx',
+        defaultLoginUrl: 'http://a.com',
+        existingCardNumbers: const {},
+        skipFirstRow: false,
+      );
+      expect(withoutHeaderSkip.hasError, isFalse);
+      expect(withoutHeaderSkip.newCardsCount, 2);
+      expect(withoutHeaderSkip.cardsToImport.first.cardNumber, 'العمود_أ');
+    });
+
+    test('Cards Excel template generation with and without example row', () {
+      final withExample = CardsExcelCodec.encodeTemplateToExcelBytes(
+        includeExampleRow: true,
+        defaultLoginUrl: 'http://net.local',
+      );
+      expect(withExample, isNotNull);
+      final parsedWithExample = CardsExcelCodec.parseCardsFromExcelBytes(
+        withExample!,
+        fileName: 'template_example.xlsx',
+        defaultLoginUrl: 'http://a.com',
+        existingCardNumbers: const {},
+        skipFirstRow: true,
+      );
+      expect(parsedWithExample.hasError, isFalse);
+      expect(parsedWithExample.newCardsCount, 1);
+      expect(parsedWithExample.cardsToImport.first.cardNumber, '1234567890');
+      expect(parsedWithExample.cardsToImport.first.loginUrl, 'http://net.local');
+
+      final emptyTemplate = CardsExcelCodec.encodeTemplateToExcelBytes(
+        includeExampleRow: false,
+      );
+      expect(emptyTemplate, isNotNull);
+      final parsedEmpty = CardsExcelCodec.parseCardsFromExcelBytes(
+        emptyTemplate!,
+        fileName: 'template_empty.xlsx',
+        defaultLoginUrl: 'http://a.com',
+        existingCardNumbers: const {},
+        skipFirstRow: true,
+      );
+      expect(parsedEmpty.hasError, isTrue); // No data rows yet
+      expect(parsedEmpty.totalDataRows, 0);
+    });
+
+    test('SettingsModel connection speed serialization and Excel round-trip', () async {
+      final defaults = SettingsModel();
+      expect(defaults.enableConnectionSpeed, isFalse);
+      expect(defaults.connectionSpeedValue, '256k/768k');
+      expect(defaults.speedField, 'speed');
+
+      final custom = defaults.copyWith(
+        enableConnectionSpeed: true,
+        connectionSpeedValue: '512k/2048k',
+        speedField: 'domain',
+      );
+      final bytes = SettingsExcelCodec.encodeSettingsToExcelBytes(custom)!;
+      final preview = SettingsExcelCodec.parseSettingsFromExcelBytes(
+        bytes,
+        fileName: 'speed_settings.xlsx',
+        currentSettings: defaults,
+      );
+      expect(preview.hasError, isFalse);
+      expect(preview.mergedSettings.enableConnectionSpeed, isTrue);
+      expect(preview.mergedSettings.connectionSpeedValue, '512k/2048k');
+      expect(preview.mergedSettings.speedField, 'domain');
+
+      await HiveHelper.instance.saveSettings(preview.mergedSettings);
+      final loaded = await HiveHelper.instance.loadSettings();
+      expect(loaded.enableConnectionSpeed, isTrue);
+      expect(loaded.connectionSpeedValue, '512k/2048k');
+      expect(loaded.speedField, 'domain');
+    });
+
+    test('CardsProvider filters, filtered selectAll, bulk status update, and selection-only export guard', () async {
+      final helper = HiveHelper.instance;
+      await helper.clearAllCards();
+      await helper.importCardsBatch([
+        CardModel(
+          cardNumber: '7001',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-07 00:00:00',
+          isUsed: false,
+          isAvailable: true,
+        ),
+        CardModel(
+          cardNumber: '7002',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-07 00:01:00',
+          isUsed: false,
+          isAvailable: false,
+        ),
+        CardModel(
+          cardNumber: '7003',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-07 00:02:00',
+          isUsed: true,
+          isAvailable: false,
+        ),
+      ]);
+
+      final provider = CardsProvider();
+      await provider.loadCards();
+
+      expect(provider.totalCount, 3);
+      expect(provider.availableCount, 1);
+      expect(provider.unavailableCount, 2);
+      expect(provider.unusedCount, 2);
+      expect(provider.usedCount, 1);
+
+      // Export must be blocked when nothing is selected
+      expect(await provider.exportCardsToExcel(), isFalse);
+
+      // Filter by unavailable => selectAll selects ONLY unavailable cards (7002, 7003)
+      provider.setFilter(CardFilterType.unavailable);
+      expect(provider.cards.length, 2);
+      provider.selectAll();
+      expect(provider.selectedCount, 2);
+
+      // Bulk mark selected as used
+      await provider.setSelectedUsedStatus(true);
+      expect(provider.usedCount, 2);
+      expect(provider.unusedCount, 1);
+
+      // Bulk delete selected unavailable cards
+      await provider.deleteSelectedCards();
+      provider.setFilter(CardFilterType.all);
+      expect(provider.totalCount, 1);
+      expect(provider.cards.first.cardNumber, '7001');
+
+      await helper.clearAllCards();
+    });
+
+    test('PortalSessionService builds login payload with speed setting and detects success body', () {
+      const service = PortalSessionService();
+      final cfgWithSpeed = SettingsModel(
+        usernameField: 'username',
+        passwordField: 'password',
+        customPassword: 'secret',
+        enableConnectionSpeed: true,
+        connectionSpeedValue: '512k/2048k',
+        speedField: 'speed',
+      );
+      final payload = service.buildLoginPayload(
+        cardNumber: '5551234',
+        config: cfgWithSpeed,
+      );
+      expect(payload['username'], '5551234');
+      expect(payload['password'], 'secret');
+      expect(payload['speed'], '512k/2048k');
+      expect(payload['domain'], '512k/2048k');
+
+      final cfgNoSpeed = SettingsModel(enableConnectionSpeed: false);
+      final payloadNoSpeed = service.buildLoginPayload(
+        cardNumber: '5551234',
+        config: cfgNoSpeed,
+      );
+      expect(payloadNoSpeed.containsKey('speed'), isFalse);
+
+      expect(service.isSuccessBody('You are logged in'), isTrue);
+      expect(service.isSuccessBody('Invalid username'), isFalse);
+    });
+
+    test('ExcelCellUtils safely reads out-of-bounds cells and converts types', () {
+      expect(ExcelCellUtils.getCell(const [], 0), isNull);
+      expect(ExcelCellUtils.getCell(const [], -1), isNull);
+      expect(ExcelCellUtils.cellToString(null), '');
     });
   });
 }

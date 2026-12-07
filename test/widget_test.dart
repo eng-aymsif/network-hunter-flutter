@@ -1,10 +1,19 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:networking/data/datasources/hive_helper.dart';
+import 'package:networking/data/models/card_model.dart';
+import 'package:networking/data/models/settings_model.dart';
 import 'package:networking/domain/engine/hunter_engine.dart';
 import 'package:networking/main.dart';
+import 'package:networking/presentation/providers/cards_provider.dart';
+import 'package:networking/presentation/providers/engine_provider.dart';
+import 'package:networking/presentation/providers/logs_provider.dart';
+import 'package:networking/presentation/providers/settings_provider.dart';
+import 'package:networking/presentation/screens/cards_tab.dart';
 import 'package:networking/presentation/screens/home_screen.dart';
+import 'package:networking/presentation/screens/settings_tab.dart';
 import 'package:networking/presentation/widgets/engine_status_badge.dart';
 import 'package:networking/presentation/widgets/stat_card.dart';
 import 'package:networking/core/constants/app_colors.dart';
@@ -129,6 +138,158 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('CardsTab filters, selection-only export, and Excel import dialog', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(430, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final helper = HiveHelper.instance;
+    final cardsProv = CardsProvider();
+    final settingsProv = SettingsProvider();
+    final engineProv = EngineProvider();
+    final logsProv = LogsProvider();
+    await tester.runAsync(() async {
+      await helper.clearAllCards();
+      await helper.saveSettings(
+        SettingsModel(enableExcelImportExport: true),
+      );
+      await helper.importCardsBatch([
+        CardModel(
+          cardNumber: '1001001',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-07 10:00:00',
+          isUsed: false,
+          isAvailable: true,
+        ),
+        CardModel(
+          cardNumber: '1001002',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-07 10:05:00',
+          isUsed: false,
+          isAvailable: false,
+        ),
+      ]);
+      await cardsProv.loadCards();
+      await settingsProv.loadSettings();
+    });
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: cardsProv),
+          ChangeNotifierProvider.value(value: settingsProv),
+          ChangeNotifierProvider.value(value: engineProv),
+          ChangeNotifierProvider.value(value: logsProv),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: CardsTab()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 1. Both cards visible initially, Export button hidden when nothing selected
+    expect(find.text('1001001'), findsOneWidget);
+    expect(find.text('1001002'), findsOneWidget);
+    expect(find.text('تصدير Excel'), findsNothing);
+
+    // 2. Tap 'غير متاح' filter chip => only unavailable card 1001002 remains
+    await tester.tap(find.text('غير متاح').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('1001001'), findsNothing);
+    expect(find.text('1001002'), findsOneWidget);
+
+    // 3. Long press card => enters selection mode and reveals Export Excel button
+    await tester.longPress(find.text('1001002'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('تم تحديد (1) كرت'), findsOneWidget);
+    expect(find.text('تصدير Excel'), findsOneWidget);
+
+    // 4. Clear selection => Export button disappears again
+    await tester.tap(find.byTooltip('إلغاء التحديد'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('تصدير Excel'), findsNothing);
+
+    // 5. Tap Import Excel icon => shows Import Dialog with simulated table & template button
+    await tester.tap(find.byTooltip('استيراد كروت من ملف Excel (.xlsx)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('استيراد كروت من ملف Excel'), findsOneWidget);
+    expect(find.text('A • رقم الكرت *'), findsOneWidget);
+    expect(find.text('تنزيل / حفظ قالب ملف Excel (.xlsx)'), findsOneWidget);
+    expect(
+      find.text('إضافة صف بيانات تجريبي (Example) داخل القالب'),
+      findsOneWidget,
+    );
+
+    await tester.runAsync(() => helper.clearAllCards());
+    await tester.pumpWidget(const SizedBox.shrink());
+    engineProv.dispose();
+    cardsProv.dispose();
+    settingsProv.dispose();
+    logsProv.dispose();
+  });
+
+  testWidgets('SettingsTab connection speed toggle and quick preset chips', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(430, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final settingsProv = SettingsProvider();
+    addTearDown(() => settingsProv.dispose());
+    await tester.runAsync(() async {
+      await HiveHelper.instance.saveSettings(SettingsModel());
+      await settingsProv.loadSettings();
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: settingsProv,
+        child: const MaterialApp(
+          home: Scaffold(body: SettingsTab()),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final speedToggle = find.text('تفعيل تحديد سرعة الاستخدام عند الاتصال');
+    await tester.scrollUntilVisible(
+      speedToggle,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+
+    // Initially disabled => presets not shown
+    expect(find.text('سرعة عالية (512k/2048k)'), findsNothing);
+
+    // Enable speed setting
+    await tester.tap(speedToggle);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Presets now visible; tap high speed preset
+    final highPreset = find.text('سرعة عالية (512k/2048k)');
+    await tester.scrollUntilVisible(
+      highPreset,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(highPreset);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(settingsProv.settings.enableConnectionSpeed, isTrue);
+    expect(settingsProv.settings.connectionSpeedValue, '512k/2048k');
   });
 }
 
