@@ -4,12 +4,15 @@ import 'package:provider/provider.dart';
 
 import 'package:networking/core/constants/app_colors.dart';
 import 'package:networking/core/constants/app_strings.dart';
-import 'package:networking/core/services/subscription_service.dart';
 import 'package:networking/core/utils/native_bridge.dart';
-import 'package:networking/core/utils/settings_excel_codec.dart';
 import 'package:networking/core/utils/sound_helper.dart';
 import 'package:networking/data/models/settings_model.dart';
 import 'package:networking/presentation/providers/settings_provider.dart';
+import 'package:networking/presentation/screens/settings/alert_sounds_section.dart';
+import 'package:networking/presentation/screens/settings/database_backup_section.dart';
+import 'package:networking/presentation/screens/settings/settings_dialogs.dart';
+import 'package:networking/presentation/screens/settings/subscription_info_card.dart';
+import 'package:networking/presentation/widgets/excel_dialogs.dart';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -35,6 +38,8 @@ class _SettingsTabState extends State<SettingsTab> {
   late TextEditingController _usernameFieldCtrl;
   late TextEditingController _passwordFieldCtrl;
   late TextEditingController _customPasswordCtrl;
+  late TextEditingController _connectionSpeedCtrl;
+  late TextEditingController _speedFieldCtrl;
 
   bool _useWebView = true;
   bool _unbanOnError = true;
@@ -45,6 +50,7 @@ class _SettingsTabState extends State<SettingsTab> {
   bool _autoLoginWithHuntedCards = false;
   bool _enableCardNotes = false;
   bool _enableExcelImportExport = false;
+  bool _enableConnectionSpeed = false;
   bool _isApplyingSettings = false;
 
   // إعدادات أصوات التنبيهات والاهتزاز (نجاح الاصطياد + الفشل/الحظر)
@@ -61,7 +67,6 @@ class _SettingsTabState extends State<SettingsTab> {
   bool _errorVibrationEnabled = true;
 
   bool _initialized = false;
-  bool _isRefreshingSub = false;
 
   @override
   void didChangeDependencies() {
@@ -88,6 +93,10 @@ class _SettingsTabState extends State<SettingsTab> {
       _usernameFieldCtrl = TextEditingController(text: s.usernameField);
       _passwordFieldCtrl = TextEditingController(text: s.passwordField);
       _customPasswordCtrl = TextEditingController(text: s.customPassword);
+      _connectionSpeedCtrl = TextEditingController(
+        text: s.connectionSpeedValue,
+      );
+      _speedFieldCtrl = TextEditingController(text: s.speedField);
       _useWebView = s.useWebView;
       _unbanOnError = s.unbanOnError;
       _injectSaleem = s.injectSaleem;
@@ -97,6 +106,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _autoLoginWithHuntedCards = s.autoLoginWithHuntedCards;
       _enableCardNotes = s.enableCardNotes;
       _enableExcelImportExport = s.enableExcelImportExport;
+      _enableConnectionSpeed = s.enableConnectionSpeed;
       _successSoundUri = s.successSoundUri;
       _successSoundName = s.successSoundName;
       _successSoundVolume = s.successSoundVolume;
@@ -132,6 +142,8 @@ class _SettingsTabState extends State<SettingsTab> {
         _usernameFieldCtrl,
         _passwordFieldCtrl,
         _customPasswordCtrl,
+        _connectionSpeedCtrl,
+        _speedFieldCtrl,
       ]) {
         c.addListener(syncLive);
       }
@@ -157,6 +169,8 @@ class _SettingsTabState extends State<SettingsTab> {
     _usernameFieldCtrl.dispose();
     _passwordFieldCtrl.dispose();
     _customPasswordCtrl.dispose();
+    _connectionSpeedCtrl.dispose();
+    _speedFieldCtrl.dispose();
     super.dispose();
   }
 
@@ -175,7 +189,7 @@ class _SettingsTabState extends State<SettingsTab> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // بطاقة بيانات ترخيص واشتراك الجهاز (حقول للقراءة فقط)
-                _buildSubscriptionCard(context),
+                const SubscriptionInfoCard(),
                 const SizedBox(height: 12),
 
                 // بطاقة 0: نوع محرك الفحص (WebKit vs HTTP) وخيارات حقن الجافاسكريبت
@@ -829,6 +843,127 @@ class _SettingsTabState extends State<SettingsTab> {
                         ),
                       ),
                     ),
+                    const Divider(height: 20),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'تفعيل تحديد سرعة الاستخدام عند الاتصال',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.help_outline,
+                              size: 19,
+                              color: AppColors.accent,
+                            ),
+                            tooltip: 'شرح الخاصية وتأثيرها',
+                            onPressed: () => _showFieldHelpDialog(
+                              context: context,
+                              icon: Icons.speed_rounded,
+                              title: 'سرعة الاستخدام عند الاتصال بالكروت',
+                              description:
+                                  'عند تفعيل هذا الخيار يتم إرسال قيمة السرعة المحددة (مثل 256k/768k) مع طلب تسجيل الدخول في البوابة عند الاتصال بالكرت من واجهة الكروت أو عبر الاتصال التلقائي.',
+                              impact:
+                                  'يتيح اختيار سرعة اقتصادية أو متوسطة أو عالية أو خارقة أو أي قيمة مخصصة تدعمها بوابة الشبكة.',
+                              example:
+                                  '128k/512k (اقتصادية)، 256k/768k (متوسطة)، 512k/2048k (عالية)، 1024k/8192k (خارقة).',
+                            ),
+                          ),
+                        ],
+                      ),
+                      subtitle: const Text(
+                        'تطبيق قيمة السرعة تلقائياً عند تسجيل الدخول بأي كرت.',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      value: _enableConnectionSpeed,
+                      onChanged: (val) {
+                        setState(() => _enableConnectionSpeed = val);
+                        settingsProv.saveSettings(
+                          _buildSettingsFromForm(
+                            settingsProv.settings.copyWith(
+                              enableConnectionSpeed: val,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    if (_enableConnectionSpeed) ...[
+                      const SizedBox(height: 6),
+                      const Text(
+                        'اختيار سريع للسرعة:',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final preset in const [
+                            ('سرعة إقتصادية', '128k/512k'),
+                            ('سرعة متوسطة', '256k/768k'),
+                            ('سرعة عالية', '512k/2048k'),
+                            ('سرعة خارقة', '1024k/8192k'),
+                          ])
+                            ChoiceChip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(
+                                '${preset.$1} (${preset.$2})',
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              selected:
+                                  _connectionSpeedCtrl.text.trim() == preset.$2,
+                              selectedColor: AppColors.primary.withValues(
+                                alpha: 0.2,
+                              ),
+                              onSelected: (_) {
+                                setState(() {
+                                  _connectionSpeedCtrl.text = preset.$2;
+                                });
+                                settingsProv.saveSettings(
+                                  _buildSettingsFromForm(settingsProv.settings),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      _responsivePair(
+                        context,
+                        TextFormField(
+                          controller: _connectionSpeedCtrl,
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'قيمة سرعة الاستخدام (Speed Value)',
+                            hintText: '256k/768k',
+                            prefixIcon: Icon(Icons.speed_rounded),
+                          ),
+                        ),
+                        TextFormField(
+                          controller: _speedFieldCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'اسم حقل السرعة في البوابة (اختياري)',
+                            hintText: 'speed',
+                            prefixIcon: Icon(Icons.code_rounded),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -1062,6 +1197,14 @@ class _SettingsTabState extends State<SettingsTab> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 12),
+
+                // بطاقة 8: النسخ الاحتياطي واستعادة قاعدة البيانات الكاملة (Hive)
+                DatabaseBackupSection(
+                  onRestored: (restoredSettings) {
+                    _applySettingsToForm(restoredSettings);
+                  },
+                ),
                 const SizedBox(height: 16),
 
                 // أزرار الحفظ واستعادة الافتراضيات
@@ -1140,747 +1283,130 @@ class _SettingsTabState extends State<SettingsTab> {
     BuildContext context,
     SettingsProvider settingsProv,
   ) {
-    return _buildSectionCard(
-      title: 'إعدادات أصوات التنبيهات والاهتزاز',
-      icon: Icons.notifications_active_outlined,
-      children: [
-        _buildAlertProfileBox(
-          context: context,
-          title: 'تنبيه نجاح الاصطياد',
-          subtitle: 'يُستخدم عند اصطياد كرت صحيح أو نجاح الاتصال التلقائي',
-          icon: Icons.check_circle_outline_rounded,
-          accentColor: AppColors.success,
-          isError: false,
-          soundUri: _successSoundUri,
-          soundName: _successSoundName,
-          volume: _successSoundVolume,
-          muted: _successSoundMuted,
-          vibrationEnabled: _successVibrationEnabled,
-          onSoundSelected: (uri, name) {
-            setState(() {
-              _successSoundUri = uri;
-              _successSoundName = name;
-            });
-            settingsProv.saveSettings(
-              settingsProv.settings.copyWith(
-                successSoundUri: uri,
-                successSoundName: name,
-              ),
-            );
-          },
-          onVolumeChanged: (vol) {
-            setState(() {
-              _successSoundVolume = vol;
-              if (vol > 0 && _successSoundMuted) {
-                _successSoundMuted = false;
-              }
-            });
-          },
-          onVolumeChangeEnd: (vol) {
-            final unmuted = vol > 0 ? false : _successSoundMuted;
-            setState(() {
-              _successSoundVolume = vol;
-              _successSoundMuted = unmuted;
-            });
-            settingsProv.saveSettings(
-              settingsProv.settings.copyWith(
-                successSoundVolume: vol,
-                successSoundMuted: unmuted,
-              ),
-            );
-            SoundHelper.previewAlert(
-              isError: false,
-              soundUri: _successSoundUri,
-              volume: vol,
-              muted: unmuted,
-              vibrate: false,
-            );
-          },
-          onMuteToggled: () {
-            final nextMuted = !_successSoundMuted;
-            setState(() => _successSoundMuted = nextMuted);
-            if (nextMuted) {
-              SoundHelper.stop();
-            }
-            settingsProv.saveSettings(
-              settingsProv.settings.copyWith(successSoundMuted: nextMuted),
-            );
-          },
-          onVibrationChanged: (val) {
-            setState(() => _successVibrationEnabled = val);
-            settingsProv.saveSettings(
-              settingsProv.settings.copyWith(successVibrationEnabled: val),
-            );
-          },
-          onPreview: () {
-            SoundHelper.previewAlert(
-              isError: false,
-              soundUri: _successSoundUri,
-              volume: _successSoundVolume,
-              muted: _successSoundMuted,
-              vibrate: _successVibrationEnabled,
-            );
-          },
-        ),
-        const SizedBox(height: 12),
-        _buildAlertProfileBox(
-          context: context,
-          title: 'تنبيه الفشل أو الحظر',
-          subtitle: 'يُستخدم عند تكرار الأخطاء/الحظر أو تغير شبكة الواي فاي',
-          icon: Icons.warning_amber_rounded,
-          accentColor: AppColors.danger,
-          isError: true,
-          soundUri: _errorSoundUri,
-          soundName: _errorSoundName,
-          volume: _errorSoundVolume,
-          muted: _errorSoundMuted,
-          vibrationEnabled: _errorVibrationEnabled,
-          onSoundSelected: (uri, name) {
-            setState(() {
-              _errorSoundUri = uri;
-              _errorSoundName = name;
-            });
-            settingsProv.saveSettings(
-              settingsProv.settings.copyWith(
-                errorSoundUri: uri,
-                errorSoundName: name,
-              ),
-            );
-          },
-          onVolumeChanged: (vol) {
-            setState(() {
-              _errorSoundVolume = vol;
-              if (vol > 0 && _errorSoundMuted) {
-                _errorSoundMuted = false;
-              }
-            });
-          },
-          onVolumeChangeEnd: (vol) {
-            final unmuted = vol > 0 ? false : _errorSoundMuted;
-            setState(() {
-              _errorSoundVolume = vol;
-              _errorSoundMuted = unmuted;
-            });
-            settingsProv.saveSettings(
-              settingsProv.settings.copyWith(
-                errorSoundVolume: vol,
-                errorSoundMuted: unmuted,
-              ),
-            );
-            SoundHelper.previewAlert(
-              isError: true,
-              soundUri: _errorSoundUri,
-              volume: vol,
-              muted: unmuted,
-              vibrate: false,
-            );
-          },
-          onMuteToggled: () {
-            final nextMuted = !_errorSoundMuted;
-            setState(() => _errorSoundMuted = nextMuted);
-            if (nextMuted) {
-              SoundHelper.stop();
-            }
-            settingsProv.saveSettings(
-              settingsProv.settings.copyWith(errorSoundMuted: nextMuted),
-            );
-          },
-          onVibrationChanged: (val) {
-            setState(() => _errorVibrationEnabled = val);
-            settingsProv.saveSettings(
-              settingsProv.settings.copyWith(errorVibrationEnabled: val),
-            );
-          },
-          onPreview: () {
-            SoundHelper.previewAlert(
-              isError: true,
-              soundUri: _errorSoundUri,
-              volume: _errorSoundVolume,
-              muted: _errorSoundMuted,
-              vibrate: _errorVibrationEnabled,
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAlertProfileBox({
-    required BuildContext context,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Color accentColor,
-    required bool isError,
-    required String soundUri,
-    required String soundName,
-    required double volume,
-    required bool muted,
-    required bool vibrationEnabled,
-    required void Function(String uri, String name) onSoundSelected,
-    required ValueChanged<double> onVolumeChanged,
-    required ValueChanged<double> onVolumeChangeEnd,
-    required VoidCallback onMuteToggled,
-    required ValueChanged<bool> onVibrationChanged,
-    required VoidCallback onPreview,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final effectivePercent = muted ? 0 : (volume * 100).round();
-
-    return Material(
-      color: accentColor.withValues(alpha: isDark ? 0.08 : 0.04),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: accentColor.withValues(alpha: 0.28),
-          width: 1,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: accentColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, size: 18, color: accentColor),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontFamily: 'Cairo',
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.bold,
-                        color: accentColor,
-                      ),
-                    ),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        fontFamily: 'Cairo',
-                        fontSize: 10.5,
-                        color: Colors.grey,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: accentColor,
-                  side: BorderSide(color: accentColor.withValues(alpha: 0.5)),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                label: const Text(
-                  'معاينة',
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                onPressed: onPreview,
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          // اختيار نغمة التنبيه من أصوات النظام
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => _showSystemSoundPicker(
-              context: context,
-              title: 'اختيار صوت $title',
-              isError: isError,
-              currentUri: soundUri,
-              currentVolume: volume,
-              accentColor: accentColor,
-              onSelected: onSoundSelected,
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.05)
-                    : Colors.white,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: Theme.of(context).dividerColor.withValues(alpha: 0.25),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.music_note_rounded, size: 19, color: accentColor),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'نغمة التنبيه المختارة',
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 10.5,
-                            color: Colors.grey,
-                          ),
-                        ),
-                        Text(
-                          soundName.trim().isNotEmpty
-                              ? soundName
-                              : SettingsModel.defaultSoundLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Text(
-                    'تغيير',
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 11.5,
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  const Icon(
-                    Icons.chevron_left_rounded,
-                    size: 18,
-                    color: AppColors.primary,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // شريط التحكم بمستوى الصوت + زر الكتم
-          Row(
-            children: [
-              IconButton(
-                tooltip: muted ? 'إلغاء الكتم' : 'كتم الصوت',
-                icon: Icon(
-                  muted
-                      ? Icons.volume_off_rounded
-                      : (volume < 0.5
-                            ? Icons.volume_down_rounded
-                            : Icons.volume_up_rounded),
-                  color: muted ? AppColors.danger : accentColor,
-                  size: 22,
-                ),
-                onPressed: onMuteToggled,
-              ),
-              Expanded(
-                child: Slider(
-                  value: muted ? 0.0 : volume.clamp(0.0, 1.0),
-                  min: 0.0,
-                  max: 1.0,
-                  divisions: 20,
-                  activeColor: muted ? Colors.grey : accentColor,
-                  label: muted ? 'مكتوم' : '$effectivePercent%',
-                  onChanged: onVolumeChanged,
-                  onChangeEnd: onVolumeChangeEnd,
-                ),
-              ),
-              SizedBox(
-                width: 48,
-                child: Text(
-                  muted ? 'مكتوم' : '$effectivePercent%',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.bold,
-                    color: muted ? AppColors.danger : accentColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          // تفعيل / إلغاء تفعيل الاهتزاز
-          SwitchListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-            dense: true,
-            activeThumbColor: accentColor,
-            secondary: Icon(
-              Icons.vibration_rounded,
-              size: 19,
-              color: vibrationEnabled ? accentColor : Colors.grey,
-            ),
-            title: const Text(
-              'تفعيل الاهتزاز عند التنبيه',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 12.5,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            value: vibrationEnabled,
-            onChanged: onVibrationChanged,
-          ),
-        ],
-      ),
-      ),
-    );
-  }
-
-  Future<void> _showSystemSoundPicker({
-    required BuildContext context,
-    required String title,
-    required bool isError,
-    required String currentUri,
-    required double currentVolume,
-    required Color accentColor,
-    required void Function(String uri, String name) onSelected,
-  }) async {
-    String selectedUri = currentUri;
-    String selectedName = currentUri.isEmpty
-        ? SettingsModel.defaultSoundLabel
-        : '';
-    String searchQuery = '';
-
-    final soundsFuture = NativeBridge.getSystemNotificationSounds();
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetCtx) {
-        final keyboardInset = MediaQuery.viewInsetsOf(sheetCtx).bottom;
-        final navBarInset = MediaQuery.viewPaddingOf(sheetCtx).bottom;
-        return Padding(
-          padding: EdgeInsets.only(bottom: keyboardInset),
-          child: DraggableScrollableSheet(
-            initialChildSize: 0.72,
-            minChildSize: 0.45,
-            maxChildSize: 0.92,
-            expand: false,
-            builder: (ctx, scrollController) {
-              return StatefulBuilder(
-                builder: (ctx, setSheetState) {
-                  return SafeArea(
-                    top: false,
-                    bottom: true,
-                    minimum: EdgeInsets.only(
-                      bottom: navBarInset > 0 ? 12 : 16,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                      child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 40,
-                          height: 4,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          decoration: BoxDecoration(
-                            color: Colors.grey.withValues(alpha: 0.4),
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.library_music_rounded,
-                            color: accentColor,
-                            size: 22,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 15,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'إيقاف المعاينة',
-                            icon: const Icon(Icons.stop_circle_outlined),
-                            onPressed: () => SoundHelper.stop(),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        decoration: InputDecoration(
-                          hintText: 'ابحث في أصوات النظام...',
-                          prefixIcon: const Icon(Icons.search, size: 20),
-                          isDense: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onChanged: (val) {
-                          setSheetState(() => searchQuery = val.trim());
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      Expanded(
-                        child: FutureBuilder<List<Map<String, String>>>(
-                          future: soundsFuture,
-                          builder: (ctx, snapshot) {
-                            final systemSounds = snapshot.data ?? const [];
-                            if (selectedName.isEmpty && selectedUri.isNotEmpty) {
-                              for (final item in systemSounds) {
-                                if (item['uri'] == selectedUri) {
-                                  selectedName =
-                                      item['title'] ??
-                                      SettingsModel.defaultSoundLabel;
-                                  break;
-                                }
-                              }
-                            }
-
-                            final filteredSounds = searchQuery.isEmpty
-                                ? systemSounds
-                                : systemSounds
-                                      .where(
-                                        (s) => (s['title'] ?? '')
-                                            .toLowerCase()
-                                            .contains(
-                                              searchQuery.toLowerCase(),
-                                            ),
-                                      )
-                                      .toList();
-
-                            return ListView(
-                              controller: scrollController,
-                              children: [
-                                // الخيار الأول دائماً: الصوت الافتراضي المدمج في التطبيق
-                                ListTile(
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  selected: selectedUri.isEmpty,
-                                  selectedTileColor: accentColor.withValues(
-                                    alpha: 0.12,
-                                  ),
-                                  leading: Icon(
-                                    selectedUri.isEmpty
-                                        ? Icons.radio_button_checked_rounded
-                                        : Icons.radio_button_off_rounded,
-                                    color: selectedUri.isEmpty
-                                        ? accentColor
-                                        : Colors.grey,
-                                  ),
-                                  title: const Text(
-                                    SettingsModel.defaultSoundLabel,
-                                    style: TextStyle(
-                                      fontFamily: 'Cairo',
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    isError
-                                        ? 'الصوت الحالي المدمج للفشل والحظر (alert_error.mp3)'
-                                        : 'الصوت الحالي المدمج لنجاح الاصطياد (alert.mp3)',
-                                    style: const TextStyle(
-                                      fontFamily: 'Cairo',
-                                      fontSize: 10.5,
-                                    ),
-                                  ),
-                                  trailing: Icon(
-                                    Icons.volume_up_rounded,
-                                    size: 18,
-                                    color: accentColor,
-                                  ),
-                                  onTap: () {
-                                    setSheetState(() {
-                                      selectedUri = '';
-                                      selectedName =
-                                          SettingsModel.defaultSoundLabel;
-                                    });
-                                    SoundHelper.previewAlert(
-                                      isError: isError,
-                                      soundUri: '',
-                                      volume: currentVolume > 0
-                                          ? currentVolume
-                                          : 1.0,
-                                      muted: false,
-                                      vibrate: false,
-                                    );
-                                  },
-                                ),
-                                const Divider(height: 16),
-                                if (snapshot.connectionState ==
-                                    ConnectionState.waiting)
-                                  const Padding(
-                                    padding: EdgeInsets.all(24),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  )
-                                else if (filteredSounds.isEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.all(20),
-                                    child: Text(
-                                      systemSounds.isEmpty
-                                          ? 'لا تتوفر قائمة أصوات النظام على هذه المنصة؛ يمكنك استخدام الصوت الافتراضي للتطبيق.'
-                                          : 'لا توجد نغمات مطابقة للبحث.',
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        fontFamily: 'Cairo',
-                                        fontSize: 12,
-                                        color: Colors.grey,
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  ...filteredSounds.map((sound) {
-                                    final uri = sound['uri'] ?? '';
-                                    final name = sound['title'] ?? 'نغمة نظام';
-                                    final isSelected = selectedUri == uri;
-                                    return ListTile(
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      selected: isSelected,
-                                      selectedTileColor: accentColor.withValues(
-                                        alpha: 0.12,
-                                      ),
-                                      leading: Icon(
-                                        isSelected
-                                            ? Icons.radio_button_checked_rounded
-                                            : Icons.radio_button_off_rounded,
-                                        color: isSelected
-                                            ? accentColor
-                                            : Colors.grey,
-                                      ),
-                                      title: Text(
-                                        name,
-                                        style: TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontSize: 12.5,
-                                          fontWeight: isSelected
-                                              ? FontWeight.bold
-                                              : FontWeight.normal,
-                                        ),
-                                      ),
-                                      trailing: Icon(
-                                        Icons.play_arrow_rounded,
-                                        size: 19,
-                                        color: isSelected
-                                            ? accentColor
-                                            : Colors.grey,
-                                      ),
-                                      onTap: () {
-                                        setSheetState(() {
-                                          selectedUri = uri;
-                                          selectedName = name;
-                                        });
-                                        SoundHelper.previewAlert(
-                                          isError: isError,
-                                          soundUri: uri,
-                                          volume: currentVolume > 0
-                                              ? currentVolume
-                                              : 1.0,
-                                          muted: false,
-                                          vibrate: false,
-                                        );
-                                      },
-                                    );
-                                  }),
-                              ],
-                            );
-                          },
-                        ),
-                      ),
-                      const Divider(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 12),
-                              ),
-                              onPressed: () {
-                                SoundHelper.stop();
-                                Navigator.pop(sheetCtx);
-                              },
-                              child: const Text(
-                                'إلغاء',
-                                style: TextStyle(fontFamily: 'Cairo'),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 2,
-                            child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: accentColor,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 12),
-                              ),
-                              icon: const Icon(Icons.check_rounded, size: 18),
-                              label: const Text(
-                                'اعتماد النغمة المختارة',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              onPressed: () {
-                                SoundHelper.stop();
-                                final finalName = selectedUri.isEmpty
-                                    ? SettingsModel.defaultSoundLabel
-                                    : (selectedName.isNotEmpty
-                                          ? selectedName
-                                          : SettingsModel.defaultSoundLabel);
-                                onSelected(selectedUri, finalName);
-                                Navigator.pop(sheetCtx);
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              );
-                },
-              );
-            },
+    return AlertSoundsSection(
+      successSoundUri: _successSoundUri,
+      successSoundName: _successSoundName,
+      successSoundVolume: _successSoundVolume,
+      successSoundMuted: _successSoundMuted,
+      successVibrationEnabled: _successVibrationEnabled,
+      onSuccessSoundSelected: (uri, name) {
+        setState(() {
+          _successSoundUri = uri;
+          _successSoundName = name;
+        });
+        settingsProv.saveSettings(
+          settingsProv.settings.copyWith(
+            successSoundUri: uri,
+            successSoundName: name,
           ),
         );
       },
+      onSuccessVolumeChanged: (vol) {
+        setState(() {
+          _successSoundVolume = vol;
+          if (vol > 0 && _successSoundMuted) {
+            _successSoundMuted = false;
+          }
+        });
+      },
+      onSuccessVolumeChangeEnd: (vol) {
+        final unmuted = vol > 0 ? false : _successSoundMuted;
+        setState(() {
+          _successSoundVolume = vol;
+          _successSoundMuted = unmuted;
+        });
+        settingsProv.saveSettings(
+          settingsProv.settings.copyWith(
+            successSoundVolume: vol,
+            successSoundMuted: unmuted,
+          ),
+        );
+        SoundHelper.previewAlert(
+          isError: false,
+          soundUri: _successSoundUri,
+          volume: vol,
+          muted: unmuted,
+          vibrate: false,
+        );
+      },
+      onSuccessMuteToggled: () {
+        final nextMuted = !_successSoundMuted;
+        setState(() => _successSoundMuted = nextMuted);
+        if (nextMuted) {
+          SoundHelper.stop();
+        }
+        settingsProv.saveSettings(
+          settingsProv.settings.copyWith(successSoundMuted: nextMuted),
+        );
+      },
+      onSuccessVibrationChanged: (val) {
+        setState(() => _successVibrationEnabled = val);
+        settingsProv.saveSettings(
+          settingsProv.settings.copyWith(successVibrationEnabled: val),
+        );
+      },
+      errorSoundUri: _errorSoundUri,
+      errorSoundName: _errorSoundName,
+      errorSoundVolume: _errorSoundVolume,
+      errorSoundMuted: _errorSoundMuted,
+      errorVibrationEnabled: _errorVibrationEnabled,
+      onErrorSoundSelected: (uri, name) {
+        setState(() {
+          _errorSoundUri = uri;
+          _errorSoundName = name;
+        });
+        settingsProv.saveSettings(
+          settingsProv.settings.copyWith(
+            errorSoundUri: uri,
+            errorSoundName: name,
+          ),
+        );
+      },
+      onErrorVolumeChanged: (vol) {
+        setState(() {
+          _errorSoundVolume = vol;
+          if (vol > 0 && _errorSoundMuted) {
+            _errorSoundMuted = false;
+          }
+        });
+      },
+      onErrorVolumeChangeEnd: (vol) {
+        final unmuted = vol > 0 ? false : _errorSoundMuted;
+        setState(() {
+          _errorSoundVolume = vol;
+          _errorSoundMuted = unmuted;
+        });
+        settingsProv.saveSettings(
+          settingsProv.settings.copyWith(
+            errorSoundVolume: vol,
+            errorSoundMuted: unmuted,
+          ),
+        );
+        SoundHelper.previewAlert(
+          isError: true,
+          soundUri: _errorSoundUri,
+          volume: vol,
+          muted: unmuted,
+          vibrate: false,
+        );
+      },
+      onErrorMuteToggled: () {
+        final nextMuted = !_errorSoundMuted;
+        setState(() => _errorSoundMuted = nextMuted);
+        if (nextMuted) {
+          SoundHelper.stop();
+        }
+        settingsProv.saveSettings(
+          settingsProv.settings.copyWith(errorSoundMuted: nextMuted),
+        );
+      },
+      onErrorVibrationChanged: (val) {
+        setState(() => _errorVibrationEnabled = val);
+        settingsProv.saveSettings(
+          settingsProv.settings.copyWith(errorVibrationEnabled: val),
+        );
+      },
     );
-
-    await SoundHelper.stop();
   }
 
   void _showFieldHelpDialog({
@@ -1891,126 +1417,13 @@ class _SettingsTabState extends State<SettingsTab> {
     String? example,
     IconData icon = Icons.info_outline,
   }) {
-    showDialog(
+    SettingsDialogs.showFieldHelpDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-        contentPadding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: AppColors.primary, size: 22),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHelpSection(
-                title: 'ما هي هذه الخاصية؟',
-                content: description,
-                color: AppColors.primary,
-                icon: Icons.lightbulb_outline,
-              ),
-              const SizedBox(height: 12),
-              _buildHelpSection(
-                title: 'التأثير أثناء الفحص',
-                content: impact,
-                color: AppColors.accent,
-                icon: Icons.tune,
-              ),
-              if (example != null && example.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _buildHelpSection(
-                  title: 'مثال أو القيمة الموصى بها',
-                  content: example,
-                  color: AppColors.success,
-                  icon: Icons.tips_and_updates_outlined,
-                ),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
-            ),
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text(
-              'حسناً، فهمت',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHelpSection({
-    required String title,
-    required String content,
-    required Color color,
-    required IconData icon,
-  }) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.25), width: 0.8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 6),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            content,
-            style: const TextStyle(
-              fontSize: 12,
-              height: 1.5,
-            ),
-          ),
-        ],
-      ),
+      title: title,
+      description: description,
+      impact: impact,
+      example: example,
+      icon: icon,
     );
   }
 
@@ -2074,328 +1487,6 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  Widget _buildSubscriptionCard(BuildContext context) {
-    final sub = SubscriptionService.instance.getLocalSubscription();
-    final statusColor = sub?.isAvailable == true
-        ? AppColors.success
-        : (sub?.isPending == true ? AppColors.warning : AppColors.danger);
-    final statusText = sub?.isAvailable == true
-        ? 'متاح 🟢 (نشط ومعتمد)'
-        : (sub?.isPending == true
-            ? 'قيد الانتظار ⏳'
-            : (sub?.isStopped == true ? 'متوقف 🚫' : 'غير مسجل ⚪'));
-
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: AppColors.primary.withValues(alpha: 0.25),
-          width: 1.2,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.verified_user_rounded,
-                    size: 20,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'بيانات ترخيص واشتراك الجهاز',
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      Text(
-                        'حقول للقراءة فقط - مسجلة في السيرفر الرسمي',
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 10.5,
-                          color: Colors.grey,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // زر تحديث بيانات الاشتراك من السيرفر
-                IconButton(
-                  tooltip: 'تحديث بيانات الاشتراك من السيرفر',
-                  icon: _isRefreshingSub
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(
-                          Icons.refresh_rounded,
-                          size: 20,
-                          color: AppColors.primary,
-                        ),
-                  onPressed: _isRefreshingSub
-                      ? null
-                      : () async {
-                          setState(() => _isRefreshingSub = true);
-                          try {
-                            final updated = await SubscriptionService.instance
-                                .checkSubscription(forceRefresh: true);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'تم تحديث بيانات الاشتراك بنجاح (الحالة: ${updated.status})',
-                                    style: const TextStyle(fontFamily: 'Cairo'),
-                                  ),
-                                  backgroundColor: updated.isAvailable
-                                      ? AppColors.success
-                                      : AppColors.warning,
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'تعذر تحديث الاشتراك: $e',
-                                    style: const TextStyle(fontFamily: 'Cairo'),
-                                  ),
-                                  backgroundColor: AppColors.danger,
-                                ),
-                              );
-                            }
-                          } finally {
-                            if (mounted) {
-                              setState(() => _isRefreshingSub = false);
-                            }
-                          }
-                        },
-                ),
-              ],
-            ),
-            const Divider(height: 20),
-
-            // معرف الجهاز
-            _buildReadOnlyField(
-              context: context,
-              label: 'معرف الجهاز الفريد (Device ID)',
-              value: sub?.deviceId ?? '',
-              icon: Icons.phone_android_rounded,
-              canCopy: true,
-              helperText: 'معرف الأمان المشفر المعتمد لدى السيرفر',
-            ),
-
-            // الاسم الكامل ورقم الهاتف
-            Row(
-              children: [
-                Expanded(
-                  child: _buildReadOnlyField(
-                    context: context,
-                    label: 'الاسم الكامل للمشترك',
-                    value: sub?.fullName ?? '',
-                    icon: Icons.person_rounded,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildReadOnlyField(
-                    context: context,
-                    label: 'رقم الهاتف المسجل',
-                    value: sub?.phoneNumber ?? '',
-                    icon: Icons.phone_rounded,
-                    canCopy: true,
-                  ),
-                ),
-              ],
-            ),
-
-            // رقم الطلب وحالة الاشتراك
-            Row(
-              children: [
-                Expanded(
-                  child: _buildReadOnlyField(
-                    context: context,
-                    label: 'رقم طلب الاشتراك (Request ID)',
-                    value: sub?.requestId ?? '',
-                    icon: Icons.receipt_long_rounded,
-                    canCopy: true,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildReadOnlyField(
-                    context: context,
-                    label: 'حالة الاشتراك',
-                    value: statusText,
-                    icon: Icons.info_outline_rounded,
-                    valueColor: statusColor,
-                  ),
-                ),
-              ],
-            ),
-
-            // نوع الحصة والكروت المسموحة
-            Row(
-              children: [
-                Expanded(
-                  child: _buildReadOnlyField(
-                    context: context,
-                    label: 'نظام ونوع الحصة (Limit Type)',
-                    value: sub?.isDaily == true
-                        ? 'تجدد يومي (Daily Quota)'
-                        : 'إجمالي الحساب (Lifetime)',
-                    icon: Icons.all_inclusive_rounded,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildReadOnlyField(
-                    context: context,
-                    label: 'الكروت المسموح اصطيادها',
-                    value: '${sub?.allowedCards ?? 0} كرت',
-                    icon: Icons.filter_9_plus_rounded,
-                  ),
-                ),
-              ],
-            ),
-
-            // الكروت المصطادة والرصيد المتبقي
-            Row(
-              children: [
-                Expanded(
-                  child: _buildReadOnlyField(
-                    context: context,
-                    label: sub?.isDaily == true
-                        ? 'المصطادة اليوم (${sub?.cardsHuntedToday ?? 0})'
-                        : 'إجمالي المصطادة (${sub?.totalCardsHunted ?? 0})',
-                    value:
-                        '${sub?.isDaily == true ? sub?.cardsHuntedToday ?? 0 : sub?.totalCardsHunted ?? 0} كرت',
-                    icon: Icons.check_circle_outline_rounded,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildReadOnlyField(
-                    context: context,
-                    label: 'الرصيد المتبقي المتاح',
-                    value: '${sub?.remainingCards ?? 0} كرت',
-                    icon: Icons.account_balance_wallet_outlined,
-                    valueColor: (sub?.remainingCards ?? 0) > 0
-                        ? AppColors.success
-                        : AppColors.danger,
-                  ),
-                ),
-              ],
-            ),
-
-            // إصدار التطبيق ورقم البناء
-            _buildReadOnlyField(
-              context: context,
-              label: 'إصدار التطبيق وحماية الأمان',
-              value:
-                  'v${SubscriptionService.currentAppVersion} (Build ${SubscriptionService.currentVersionCode}) - محمي ضد الـ Downgrade',
-              icon: Icons.security_rounded,
-              valueColor: AppColors.primary,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildReadOnlyField({
-    required BuildContext context,
-    required String label,
-    required String value,
-    required IconData icon,
-    bool canCopy = false,
-    Color? valueColor,
-    String? helperText,
-  }) {
-    final displayVal = value.trim().isNotEmpty ? value.trim() : 'غير متوفر';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TextFormField(
-        key: ValueKey('readonly_${label}_$value'),
-        initialValue: displayVal,
-        readOnly: true,
-        style: TextStyle(
-          fontFamily: 'Cairo',
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: valueColor,
-        ),
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
-          helperText: helperText,
-          helperStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 9.5),
-          prefixIcon: Icon(icon, size: 19, color: AppColors.primary),
-          suffixIcon: canCopy && value.trim().isNotEmpty
-              ? IconButton(
-                  icon: const Icon(
-                    Icons.copy_rounded,
-                    size: 17,
-                    color: AppColors.accent,
-                  ),
-                  tooltip: 'نسخ $label',
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: value.trim()));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'تم نسخ $label بنجاح',
-                          style: const TextStyle(fontFamily: 'Cairo'),
-                        ),
-                        duration: const Duration(seconds: 2),
-                      ),
-                    );
-                  },
-                )
-              : null,
-          filled: true,
-          fillColor: Theme.of(context).brightness == Brightness.dark
-              ? Colors.white.withValues(alpha: 0.05)
-              : Colors.black.withValues(alpha: 0.03),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(
-              color: Theme.of(context).dividerColor.withValues(alpha: 0.2),
-            ),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(
-              color: Theme.of(context).dividerColor.withValues(alpha: 0.2),
-            ),
-          ),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        ),
-      ),
-    );
-  }
-
   SettingsModel _buildSettingsFromForm(SettingsModel current) {
     return current.copyWith(
       url: _urlCtrl.text.trim().isNotEmpty ? _urlCtrl.text.trim() : 'http://a.com',
@@ -2429,6 +1520,13 @@ class _SettingsTabState extends State<SettingsTab> {
       autoLoginWithHuntedCards: _autoLoginWithHuntedCards,
       enableCardNotes: _enableCardNotes,
       enableExcelImportExport: _enableExcelImportExport,
+      enableConnectionSpeed: _enableConnectionSpeed,
+      connectionSpeedValue: _connectionSpeedCtrl.text.trim().isNotEmpty
+          ? _connectionSpeedCtrl.text.trim()
+          : SettingsModel.defaultConnectionSpeed,
+      speedField: _speedFieldCtrl.text.trim().isNotEmpty
+          ? _speedFieldCtrl.text.trim()
+          : SettingsModel.defaultSpeedField,
       successSoundUri: _successSoundUri,
       successSoundName: _successSoundName,
       successSoundVolume: _successSoundVolume,
@@ -2459,6 +1557,8 @@ class _SettingsTabState extends State<SettingsTab> {
       _usernameFieldCtrl.text = s.usernameField;
       _passwordFieldCtrl.text = s.passwordField;
       _customPasswordCtrl.text = s.customPassword;
+      _connectionSpeedCtrl.text = s.connectionSpeedValue;
+      _speedFieldCtrl.text = s.speedField;
     } finally {
       _isApplyingSettings = false;
     }
@@ -2473,6 +1573,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _autoLoginWithHuntedCards = s.autoLoginWithHuntedCards;
       _enableCardNotes = s.enableCardNotes;
       _enableExcelImportExport = s.enableExcelImportExport;
+      _enableConnectionSpeed = s.enableConnectionSpeed;
       _successSoundUri = s.successSoundUri;
       _successSoundName = s.successSoundName;
       _successSoundVolume = s.successSoundVolume;
@@ -2490,6 +1591,9 @@ class _SettingsTabState extends State<SettingsTab> {
     BuildContext context,
     SettingsProvider settingsProv,
   ) async {
+    final shouldProceed = await ExcelDialogs.ensureStoragePermission(context);
+    if (!shouldProceed || !context.mounted) return;
+
     final currentSnapshot = _buildSettingsFromForm(settingsProv.settings);
     final ok = await settingsProv.exportSettingsToExcel(currentSnapshot);
     if (!context.mounted) return;
@@ -2508,108 +1612,14 @@ class _SettingsTabState extends State<SettingsTab> {
     }
 
     final exportData = settingsProv.lastExportResult ?? {};
-    final fileName =
-        exportData['fileName']?.toString() ?? 'Network_Hunter_Settings.xlsx';
-    final displayFolder = exportData['displayFolder']?.toString() ??
-        'الملفات > التنزيلات (Download) > Network_Hunter';
-    final filePath = exportData['filePath']?.toString() ?? '';
-    final sharePath = exportData['sharePath']?.toString() ?? filePath;
-    final count = exportData['exportedCount'] ?? 0;
-    const excelMime =
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Row(
-          children: [
-            Icon(Icons.check_circle_rounded, color: AppColors.success, size: 24),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'تم تصدير الإعدادات بنجاح',
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'تم حفظ ($count) إعداداً في ملف Excel:',
-              style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '📄 $fileName',
-                    style: const TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '📁 $displayFolder',
-                    style: const TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 11,
-                      color: Colors.grey,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          if (sharePath.isNotEmpty)
-            TextButton.icon(
-              icon: const Icon(Icons.share, size: 17),
-              label: const Text('مشاركة', style: TextStyle(fontFamily: 'Cairo')),
-              onPressed: () {
-                NativeBridge.shareFile(
-                  path: sharePath,
-                  mimeType: excelMime,
-                  title: 'مشاركة ملف إعدادات التطبيق',
-                );
-              },
-            ),
-          if (filePath.isNotEmpty)
-            OutlinedButton.icon(
-              icon: const Icon(Icons.open_in_new, size: 17),
-              label: const Text('فتح', style: TextStyle(fontFamily: 'Cairo')),
-              onPressed: () {
-                NativeBridge.openFile(path: filePath, mimeType: excelMime);
-              },
-            ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('حسناً', style: TextStyle(fontFamily: 'Cairo')),
-          ),
-        ],
-      ),
+    ExcelDialogs.showExportSuccessDialog(
+      context,
+      exportData,
+      defaultFileName: 'Network_Hunter_Settings.xlsx',
+      title: 'تم تصدير الإعدادات بنجاح 🎉',
+      countLabel: 'عدد الإعدادات المصدرة:',
+      countUnit: 'إعداد',
+      shareTitlePrefix: 'مشاركة ملف إعدادات التطبيق',
     );
   }
 
@@ -2658,7 +1668,8 @@ class _SettingsTabState extends State<SettingsTab> {
       return;
     }
 
-    final confirmed = await _showSettingsImportPreviewDialog(context, preview);
+    final confirmed =
+        await SettingsDialogs.showSettingsImportPreviewDialog(context, preview);
     if (confirmed != true || !context.mounted) return;
 
     await settingsProv.saveSettings(preview.mergedSettings);
@@ -2672,126 +1683,6 @@ class _SettingsTabState extends State<SettingsTab> {
           style: const TextStyle(fontFamily: 'Cairo'),
         ),
         backgroundColor: AppColors.success,
-      ),
-    );
-  }
-
-  Future<bool?> _showSettingsImportPreviewDialog(
-    BuildContext context,
-    SettingsExcelImportPreview preview,
-  ) {
-    return showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Row(
-          children: [
-            Icon(Icons.upload_file_rounded, color: AppColors.primary, size: 24),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'معاينة استيراد الإعدادات',
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '📄 الملف: ${preview.fileName}',
-              style: const TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 12.5,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 12),
-            _buildImportStatRow(
-              'إعدادات تم التعرف عليها',
-              '${preview.recognizedCount}',
-              AppColors.primary,
-            ),
-            _buildImportStatRow(
-              'إعدادات ستتغير قيمتها',
-              '${preview.changedCount}',
-              AppColors.success,
-            ),
-            if (preview.ignoredRowCount > 0)
-              _buildImportStatRow(
-                'صفوف غير معروفة (سيتم تجاهلها)',
-                '${preview.ignoredRowCount}',
-                AppColors.warning,
-              ),
-            const SizedBox(height: 10),
-            const Text(
-              'سيتم استبدال الإعدادات الحالية بالقيم المستوردة وحفظها فوراً في قاعدة البيانات.',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 11.5,
-                color: Colors.grey,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
-          ),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.success,
-              foregroundColor: Colors.white,
-            ),
-            icon: const Icon(Icons.check_rounded, size: 18),
-            label: const Text(
-              'تأكيد واستيراد الإعدادات',
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildImportStatRow(String label, String value, Color color) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              value,
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 12.5,
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
