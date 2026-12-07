@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:networking/core/services/portal_session_service.dart';
 import 'package:networking/core/utils/cards_excel_codec.dart';
 import 'package:networking/core/utils/native_bridge.dart';
 import 'package:networking/core/utils/sound_helper.dart';
@@ -8,7 +9,6 @@ import 'package:networking/data/datasources/database_helper.dart';
 import 'package:networking/data/models/card_model.dart';
 import 'package:networking/data/models/settings_model.dart';
 import 'package:networking/data/models/tested_card_model.dart';
-import 'package:networking/domain/engine/hunter_adapters.dart';
 import 'package:networking/domain/engine/hunter_engine.dart';
 
 enum CardAvailabilityCheckState {
@@ -18,12 +18,22 @@ enum CardAvailabilityCheckState {
   unavailable,
 }
 
+enum CardFilterType {
+  all,
+  available,
+  unavailable,
+  unused,
+  used,
+}
+
 class CardsProvider extends ChangeNotifier {
   final DatabaseHelper _db = DatabaseHelper.instance;
+  final PortalSessionService _portalSession = const PortalSessionService();
 
   List<CardModel> _cards = [];
   bool _isLoading = false;
   String _searchQuery = '';
+  CardFilterType _activeFilter = CardFilterType.all;
   final Set<int> _selectedIds = {};
   bool _isCheckingBatch = false;
   String _batchCheckStatus = '';
@@ -43,9 +53,27 @@ class CardsProvider extends ChangeNotifier {
   String? _lastAutoConnectedCard;
   Map<String, dynamic>? _lastExportResult;
 
+  CardFilterType get activeFilter => _activeFilter;
+  String get searchQuery => _searchQuery;
+
   List<CardModel> get cards {
-    if (_searchQuery.isEmpty) return _cards;
-    return _cards.where((c) => c.cardNumber.contains(_searchQuery)).toList();
+    Iterable<CardModel> filtered = _cards;
+    switch (_activeFilter) {
+      case CardFilterType.all:
+        break;
+      case CardFilterType.available:
+        filtered = filtered.where((c) => c.isAvailable);
+      case CardFilterType.unavailable:
+        filtered = filtered.where((c) => !c.isAvailable);
+      case CardFilterType.unused:
+        filtered = filtered.where((c) => !c.isUsed);
+      case CardFilterType.used:
+        filtered = filtered.where((c) => c.isUsed);
+    }
+    if (_searchQuery.isNotEmpty) {
+      filtered = filtered.where((c) => c.cardNumber.contains(_searchQuery));
+    }
+    return filtered.toList();
   }
 
   /// قائمة الكروت غير المستخدمة مرتبة تصاعدياً حسب أولوية الاتصال التلقائي
@@ -81,6 +109,7 @@ class CardsProvider extends ChangeNotifier {
   int get totalCount => _cards.length;
   int get totalTestedCount => _testedCards.length;
   int get unusedCount => _cards.where((c) => !c.isUsed).length;
+  int get usedCount => _cards.where((c) => c.isUsed).length;
   int get availableCount => _cards.where((c) => c.isAvailable).length;
   int get unavailableCount => _cards.where((c) => !c.isAvailable).length;
 
@@ -107,6 +136,12 @@ class CardsProvider extends ChangeNotifier {
 
   void setSearchQuery(String query) {
     _searchQuery = query;
+    notifyListeners();
+  }
+
+  void setFilter(CardFilterType filter) {
+    if (_activeFilter == filter) return;
+    _activeFilter = filter;
     notifyListeners();
   }
 
@@ -305,6 +340,24 @@ class CardsProvider extends ChangeNotifier {
     await loadCards();
   }
 
+  Future<void> setSelectedUsedStatus(bool isUsed) async {
+    if (_selectedIds.isEmpty) return;
+    for (final id in _selectedIds.toList()) {
+      await _db.setCardUsedStatus(id, isUsed);
+    }
+    await loadCards();
+  }
+
+  Future<int> copySelectedCardNumbers() async {
+    if (_selectedIds.isEmpty) return 0;
+    final selectedCards =
+        _cards.where((c) => _selectedIds.contains(c.id)).toList();
+    if (selectedCards.isEmpty) return 0;
+    final text = selectedCards.map((c) => c.cardNumber).join('\n');
+    await Clipboard.setData(ClipboardData(text: text));
+    return selectedCards.length;
+  }
+
   Future<void> clearAllCards() async {
     await _db.clearAllCards();
     _selectedIds.clear();
@@ -318,12 +371,12 @@ class CardsProvider extends ChangeNotifier {
   // ==================== تصدير واستيراد إكسل (مطابق 100% لملف status_logs_v2.xlsx) ====================
 
   Future<bool> exportCardsToExcel() async {
-    if (_cards.isEmpty) return false;
+    if (_cards.isEmpty || _selectedIds.isEmpty) return false;
 
     try {
-      final listToExport = _selectedIds.isNotEmpty
-          ? _cards.where((c) => _selectedIds.contains(c.id)).toList()
-          : _cards;
+      final listToExport =
+          _cards.where((c) => _selectedIds.contains(c.id)).toList();
+      if (listToExport.isEmpty) return false;
 
       final bytes = CardsExcelCodec.encodeCardsToExcelBytes(listToExport);
       if (bytes == null) return false;
@@ -367,11 +420,58 @@ class CardsProvider extends ChangeNotifier {
     }
   }
 
+  /// توليد وحفظ قالب ملف Excel (.xlsx) للاستيراد في مجلد الملفات العام
+  Future<bool> exportImportTemplateToExcel({
+    required bool includeExampleRow,
+    required String defaultLoginUrl,
+  }) async {
+    try {
+      final bytes = CardsExcelCodec.encodeTemplateToExcelBytes(
+        includeExampleRow: includeExampleRow,
+        defaultLoginUrl: defaultLoginUrl,
+      );
+      if (bytes == null) return false;
+
+      final suffix = includeExampleRow ? 'With_Example' : 'Empty';
+      final fileName = 'Cards_Import_Template_$suffix.xlsx';
+      const excelMime =
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+      final nativeRes = await NativeBridge.saveFileToPublicFolder(
+        fileName: fileName,
+        bytes: bytes,
+        mimeType: excelMime,
+      );
+
+      if (nativeRes['success'] == true) {
+        _lastExportResult = {
+          'success': true,
+          'fileName': fileName,
+          'filePath': nativeRes['filePath']?.toString() ?? '',
+          'sharePath': nativeRes['sharePath']?.toString() ??
+              nativeRes['filePath']?.toString() ??
+              '',
+          'displayFolder': nativeRes['displayFolder']?.toString() ??
+              'الملفات > التنزيلات (Download) > Network_Hunter',
+          'exportedCount': includeExampleRow ? 1 : 0,
+        };
+        notifyListeners();
+        return true;
+      }
+
+      return false;
+    } catch (e) {
+      debugPrint('Export template to Excel error: $e');
+      return false;
+    }
+  }
+
   /// تحليل ملف إكسل وإعداد معاينة الكروت قبل تأكيد الاستيراد
   ExcelImportPreview previewExcelImport({
     required Uint8List bytes,
     required String fileName,
     required String defaultLoginUrl,
+    bool skipFirstRow = true,
   }) {
     final existingNumbers = <String>{
       for (final c in _cards) c.cardNumber.trim(),
@@ -381,6 +481,7 @@ class CardsProvider extends ChangeNotifier {
       fileName: fileName,
       defaultLoginUrl: defaultLoginUrl,
       existingCardNumbers: existingNumbers,
+      skipFirstRow: skipFirstRow,
     );
   }
 
@@ -440,45 +541,6 @@ class CardsProvider extends ChangeNotifier {
   }
 
   // ==================== فحص توفر وصلاحية الكروت ====================
-
-  Dio _createDio(int timeoutMs) {
-    return Dio(
-      BaseOptions(
-        connectTimeout: Duration(milliseconds: timeoutMs),
-        receiveTimeout: Duration(milliseconds: timeoutMs),
-        sendTimeout: Duration(milliseconds: timeoutMs),
-        validateStatus: (status) => status != null && status < 500,
-        headers: {
-          'User-Agent':
-              'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-          'Accept':
-              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-      ),
-    );
-  }
-
-  bool _isSuccessBody(String body) {
-    final lower = body.toLowerCase();
-    const successKeywords = [
-      'logged in',
-      'welcome',
-      'you are logged in',
-      'log off',
-      'logout',
-      'bytes up',
-      'bytes down',
-      'uptime',
-      'session time',
-      'connected',
-      'مرحباً',
-      'تم تسجيل الدخول',
-      'تسجيل الخروج',
-      'الوقت المتبقي',
-      'الرصيد المتبقي',
-    ];
-    return successKeywords.any(lower.contains);
-  }
 
   bool _isLegacyAvailabilityNote(String notes) {
     final trimmed = notes.trim();
@@ -602,66 +664,32 @@ class CardsProvider extends ChangeNotifier {
     bool isAutoLogin = false,
     Dio? customDio,
   }) async {
-    final baseUrl = config.url.replaceAll(RegExp(r'/+$'), '');
-    final loginUrl = '$baseUrl${config.loginPath}';
+    final isSuccess = await _portalSession.loginWithCard(
+      cardNumber: card.cardNumber,
+      config: config,
+      customDio: customDio,
+    );
 
-    final dio = customDio ?? _createDio(config.navTimeout);
-    final data = <String, dynamic>{
-      config.usernameField: card.cardNumber,
-    };
-    if (config.customPassword.isNotEmpty) {
-      data[config.passwordField] = config.customPassword;
-    }
-
-    try {
-      final response = await dio.post(
-        loginUrl,
-        data: data,
-        options: Options(
-          contentType: Headers.formUrlEncodedContentType,
-          followRedirects: false,
-        ),
-      );
-
-      final statusCode = response.statusCode ?? 0;
-      final body = response.data.toString();
-      final location = response.headers.value('location') ?? '';
-
-      bool isSuccess = false;
-      if (statusCode == 302 || statusCode == 303 || statusCode == 301) {
-        if (location.toLowerCase().contains('status') ||
-            !location.toLowerCase().contains('login')) {
-          isSuccess = true;
-        }
-      } else if (statusCode == 200) {
-        if (_isSuccessBody(body)) {
-          isSuccess = true;
-        }
+    if (isSuccess) {
+      if (card.id != null) {
+        await _db.setCardUsedStatus(card.id!, true);
+        await _db.updateCardNotes(
+          card.id!,
+          isAutoLogin ? 'تم الاتصال تلقائياً ✓' : 'متصل حالياً ✓',
+        );
       }
-
-      if (isSuccess) {
-        if (card.id != null) {
+      await loadCards();
+      return true;
+    } else {
+      if (card.id != null) {
+        if (isAutoLogin) {
           await _db.setCardUsedStatus(card.id!, true);
-          await _db.updateCardNotes(
-            card.id!,
-            isAutoLogin ? 'تم الاتصال تلقائياً ✓' : 'متصل حالياً ✓',
-          );
+          await _db.updateCardNotes(card.id!, 'منتهي/غير متاح (تخطي تلقائي) ❌');
+        } else {
+          await _db.updateCardNotes(card.id!, 'غير متاح ❌');
         }
-        await loadCards();
-        return true;
-      } else {
-        if (card.id != null) {
-          if (isAutoLogin) {
-            await _db.setCardUsedStatus(card.id!, true);
-            await _db.updateCardNotes(card.id!, 'منتهي/غير متاح (تخطي تلقائي) ❌');
-          } else {
-            await _db.updateCardNotes(card.id!, 'غير متاح ❌');
-          }
-        }
-        await loadCards();
-        return false;
       }
-    } catch (_) {
+      await loadCards();
       return false;
     }
   }
@@ -671,64 +699,12 @@ class CardsProvider extends ChangeNotifier {
     SettingsModel config, {
     Dio? customDio,
     bool? nativeCaptiveOverride,
-  }) async {
-    // 1. التحقق من إشارة نظام أندرويد (Captive Portal / Sign in to network)
-    final isCaptive =
-        nativeCaptiveOverride ?? await NativeBridge.checkIsCaptivePortal();
-    if (isCaptive && customDio == null) {
-      return true;
-    }
-
-    // 2. فحص خفيف لصفحة البوابة للتأكد من حالة الجلسة
-    final baseUrl = config.url.replaceAll(RegExp(r'/+$'), '');
-    final statusUrl = '$baseUrl/status';
-    final loginUrl = '$baseUrl${config.loginPath}';
-    final dio = customDio ?? _createDio(6000);
-
-    try {
-      final res = await dio.get(
-        statusUrl,
-        options: Options(followRedirects: false),
-      );
-      final code = res.statusCode ?? 0;
-      final loc = (res.headers.value('location') ?? '').toLowerCase();
-      final body = res.data.toString();
-
-      // إذا أعادت البوابة التوجيه إلى صفحة login، فالجلسة منتهية وتحتاج تسجيل دخول
-      if (code == 301 || code == 302 || code == 303) {
-        if (loc.contains('login')) return true;
-      }
-      if (code == 200) {
-        if (_isSuccessBody(body)) {
-          return false; // متصل بالفعل وجلسة نشطة
-        }
-        final lower = body.toLowerCase();
-        if (lower.contains('name="${config.usernameField.toLowerCase()}"') ||
-            lower.contains("name='${config.usernameField.toLowerCase()}'") ||
-            lower.contains('login')) {
-          return true;
-        }
-      }
-    } catch (_) {
-      // محاولة فحص صفحة الدخول مباشرة
-      try {
-        final res = await dio.get(
-          loginUrl,
-          options: Options(followRedirects: false),
-        );
-        final code = res.statusCode ?? 0;
-        final loc = (res.headers.value('location') ?? '').toLowerCase();
-        final body = res.data.toString();
-        if (code == 301 || code == 302 || code == 303) {
-          if (loc.contains('status')) return false;
-        }
-        if (code == 200 && !_isSuccessBody(body)) {
-          return true;
-        }
-      } catch (_) {}
-    }
-
-    return isCaptive;
+  }) {
+    return _portalSession.checkPortalNeedsLogin(
+      config,
+      customDio: customDio,
+      nativeCaptiveOverride: nativeCaptiveOverride,
+    );
   }
 
   /// تنفيذ الاتصال التلقائي بالسحب المتسلسل من رتل الكروت المصطادة غير المستخدمة
@@ -829,46 +805,14 @@ class CardsProvider extends ChangeNotifier {
     _isLoggingOut = true;
     notifyListeners();
 
-    final baseUrl = config.url.replaceAll(RegExp(r'/+$'), '');
-    final logoutUrl = '$baseUrl${config.logoutPath}';
-    final eraseCookieUrl1 = logoutUrl.contains('?')
-        ? '$logoutUrl&erase-cookie=1'
-        : '$logoutUrl?erase-cookie=1';
-    final eraseCookieUrlOn = logoutUrl.contains('?')
-        ? '$logoutUrl&erase-cookie=on'
-        : '$logoutUrl?erase-cookie=on';
-
     try {
       onLog?.call(
         '🚪 [تسجيل الخروج وتطهير الجلسة]: جاري إرسال أوامر الخروج لبوابة الشبكة ومسح الكاش والكوكيز...',
       );
 
-      final dio = customDio ?? _createDio(8000);
+      await _portalSession.logoutAndPurgeSession(config, customDio: customDio);
 
-      // 1. إرسال طلبات الخروج وحذف الكوكي من راوتر المايكروتك
-      for (final targetUrl in [logoutUrl, eraseCookieUrl1, eraseCookieUrlOn]) {
-        try {
-          await dio
-              .get(targetUrl, options: Options(followRedirects: true))
-              .timeout(const Duration(seconds: 4));
-        } catch (_) {}
-      }
-
-      // 2. تطهير الكوكيز والكاش وبيانات التخزين في محرك المتصفح المدمج (WebView)
-      try {
-        final browser = createPlatformBrowserController();
-        if (browser != null) {
-          await browser.clearCookies();
-          await browser.clearLocalStorage();
-          await browser.clearCache();
-          browser.dispose();
-        }
-      } catch (_) {}
-
-      // 3. تطهير الكوكيز وWebStorage والكاش من نظام أندرويد الأصلي
-      await NativeBridge.clearWebStorageAndCache();
-
-      // 4. تحديث ملاحظات الكروت التي كانت تحمل حالة "متصل حالياً"
+      // تحديث ملاحظات الكروت التي كانت تحمل حالة "متصل حالياً"
       for (final c in _cards) {
         if (c.id != null &&
             (c.notes.contains('متصل حالياً') ||
