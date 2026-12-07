@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v3.0.0] - 2026-12-07
+
+### Added
+- **Full Hive Database JSON Backup & Restore**: Unified `HiveBackupCodec` and `HiveHelper.exportFullBackupMap` / `restoreFullBackupMap` supporting all 5 Hive boxes (`found_cards`, `tested_cards`, `settings`, `hunter_state`, `subscription`), with cross-platform native JSON file pickers (`MainActivity.pickJsonFile`, Windows PowerShell dialog, Web FileReader) and `SubscriptionService.reloadLocalSubscription()`.
+- **Connection Speed Control & Portal Injection**: Added `enableConnectionSpeed`, `connectionSpeedValue`, and `speedField` to `SettingsModel`, injected automatically into both WebView JS (`applyConfiguredSpeed()`) and HTTP POST login flows, with quick speed preset chips in `SettingsTab`.
+- **Excel Templates & Positional Card Import**: Added `CardsExcelCodec.encodeTemplateToExcelBytes` (with optional example row), positional column parsing with `skipFirstRow` toggle, shared `ExcelCellUtils`, and reusable `excel_dialogs.dart` with simulated table preview.
+- **Android Debug/Release Isolation**: Configured `applicationIdSuffix = ".debug"` and `manifestPlaceholders["appName"]` (`Network Hunter Debug` vs. `Network Hunter`) so Debug and Release builds coexist on Android without wiping Release Hive data.
+- **Expanded Test Coverage**: Added `test/hive_backup_codec_test.dart` and new unit/widget tests for positional Excel import, template generation, connection speed presets, and `CardsTab` filtering/selection workflows.
+
+### Changed
+- **Modular UI Architecture**: Refactored `CardsTab`, `SettingsTab`, and `DeveloperTab` into focused modular sub-views, sections, cards, and dialogs under `lib/presentation/screens/{cards,settings,developer}/`.
+- **Portal Session Service Extraction**: Extracted captive portal login check and logout/session purge logic from `CardsProvider` into dedicated `PortalSessionService`.
+- **Release & Branching**: Bumped application version to `3.0.0+5` in `pubspec.yaml` and added the `version-3` release line branch.
+
+### Removed
+- Removed unused `sqflite` and `sqflite_common_ffi` dependencies (and macOS `SqflitePlugin` registration) as well as unused `settings_model.g.dart` Hive TypeAdapter generation.
+
+---
+
 ## [v2.1.0] - 2026-12-06
 
 ### Added
@@ -58,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Background Service & Android 14 Support**: Foreground service, WakeLocks, brand shield notification icons across densities, Wi-Fi `NetworkCallback`, and battery optimization flow.
 - **Modern UI & Cards Management**: Animated bottom navigation dock, Cairo font theme, TabBar for hunted & tested cards with `PaginatedDataTable`, Excel export (`status_logs_v2.xlsx`), formatted text sharing, and Developer Info tab.
 
+[v3.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v2.1.0...v3.0.0
 [v2.1.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v2.0.0...v2.1.0
 [v2.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v1.1.0...v2.0.0
 [v1.1.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v1.0.0...v1.1.0
