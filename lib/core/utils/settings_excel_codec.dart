@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:excel/excel.dart';
+import 'package:networking/core/utils/excel_cell_utils.dart';
 import 'package:networking/data/models/settings_model.dart';
 
 class SettingsExcelImportPreview {
@@ -70,6 +71,9 @@ class SettingsExcelCodec {
     'ERROR_VIBRATION_ENABLED': 'تفعيل الاهتزاز عند الخطأ (1/0)',
     'ENABLE_CARD_NOTES': 'تمكين ملاحظات الكرت (1/0)',
     'ENABLE_EXCEL_IMPORT_EXPORT': 'تمكين استيراد وتصدير الكروت عبر Excel (1/0)',
+    'ENABLE_CONNECTION_SPEED': 'تفعيل تحديد سرعة الاستخدام عند الاتصال (1/0)',
+    'CONNECTION_SPEED_VALUE': 'قيمة سرعة الاستخدام (مثل 256k/768k)',
+    'SPEED_FIELD': 'اسم حقل سرعة الاستخدام في البوابة (الافتراضي speed)',
   };
 
   static Uint8List? encodeSettingsToExcelBytes(SettingsModel settings) {
@@ -189,9 +193,9 @@ class SettingsExcelCodec {
 
       for (int r = startRow; r < rows.length; r++) {
         final row = rows[r];
-        final rawKey = _cellToString(_getCell(row, 0));
-        final rawDesc = _cellToString(_getCell(row, 1));
-        final rawVal = _cellToString(_getCell(row, 2));
+        final rawKey = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 0));
+        final rawDesc = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 1));
+        final rawVal = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 2));
 
         if (rawKey.isEmpty && rawDesc.isEmpty && rawVal.isEmpty) {
           continue;
@@ -255,47 +259,12 @@ class SettingsExcelCodec {
     }
   }
 
-  static Data? _getCell(List<Data?> row, int index) {
-    if (index < 0 || index >= row.length) return null;
-    return row[index];
-  }
-
   static bool _isHeaderRow(List<Data?> row) {
-    final c0 = _cellToString(_getCell(row, 0)).toLowerCase();
-    final c2 = _cellToString(_getCell(row, 2)).toLowerCase();
+    final c0 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 0)).toLowerCase();
+    final c2 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 2)).toLowerCase();
     return c0.contains('المفتاح') ||
         c0.contains('key') ||
         c2.contains('القيمة') ||
         c2.contains('value');
-  }
-
-  static String _cellToString(Data? cell) {
-    final val = cell?.value;
-    if (val == null) return '';
-
-    return switch (val) {
-      TextCellValue(:final value) => value.toString().trim(),
-      IntCellValue(:final value) => value.toString().trim(),
-      DoubleCellValue(:final value) =>
-        value == value.truncateToDouble()
-            ? value.toInt().toString()
-            : value.toString().trim(),
-      BoolCellValue(:final value) => value ? '1' : '0',
-      DateCellValue(:final year, :final month, :final day) =>
-        '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}',
-      TimeCellValue(:final hour, :final minute, :final second) =>
-        '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}:${second.toString().padLeft(2, '0')}',
-      DateTimeCellValue(
-        :final year,
-        :final month,
-        :final day,
-        :final hour,
-        :final minute,
-        :final second,
-      ) =>
-        '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')} '
-            '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}:${second.toString().padLeft(2, '0')}',
-      FormulaCellValue(:final formula) => formula.trim(),
-    };
   }
 }

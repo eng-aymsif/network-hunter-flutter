@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:excel/excel.dart';
+import 'package:networking/core/utils/excel_cell_utils.dart';
 import 'package:networking/data/models/card_model.dart';
 
 class ExcelImportPreview {
@@ -38,6 +39,78 @@ class CardsExcelCodec {
   ];
 
   static const List<double> colWidths = [20.0, 30.0, 15.0, 13.0, 13.0, 15.0];
+
+  /// توليد ملف قالب Excel (.xlsx) للاستيراد بنفس ترتيب الأعمدة الستة
+  /// مع خيار إضافة صف بيانات تجريبي (Example) لتوضيح الصيغة للمستخدم.
+  static Uint8List? encodeTemplateToExcelBytes({
+    bool includeExampleRow = true,
+    String defaultLoginUrl = 'http://a.com',
+    DateTime? nowOverride,
+  }) {
+    final excel = Excel.createExcel();
+    excel.rename('Sheet1', sheetName);
+    final sheet = excel[sheetName];
+
+    final headerStyle = CellStyle(
+      bold: true,
+      fontFamily: 'Arial',
+      fontSize: 12,
+      fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
+      backgroundColorHex: ExcelColor.fromHexString('#1F4E78'),
+      horizontalAlign: HorizontalAlign.Center,
+      verticalAlign: VerticalAlign.Center,
+    );
+
+    for (int col = 0; col < headers.length; col++) {
+      sheet.setColumnWidth(col, colWidths[col]);
+      final cell = sheet.cell(
+        CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0),
+      );
+      cell.value = TextCellValue(headers[col]);
+      cell.cellStyle = headerStyle;
+    }
+
+    if (includeExampleRow) {
+      final now = nowOverride ?? DateTime.now();
+      final dateStr =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final timeStr =
+          '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+      final safeUrl = defaultLoginUrl.trim().isNotEmpty
+          ? defaultLoginUrl.trim()
+          : 'http://a.com';
+
+      final exampleStyle = CellStyle(
+        fontFamily: 'Arial',
+        fontSize: 11,
+        horizontalAlign: HorizontalAlign.Center,
+        verticalAlign: VerticalAlign.Center,
+      );
+
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 1))
+        ..value = TextCellValue('1234567890')
+        ..cellStyle = exampleStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 1))
+        ..value = TextCellValue(safeUrl)
+        ..cellStyle = exampleStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: 1))
+        ..value = TextCellValue(dateStr)
+        ..cellStyle = exampleStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: 1))
+        ..value = TextCellValue(timeStr)
+        ..cellStyle = exampleStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: 1))
+        ..value = IntCellValue(0)
+        ..cellStyle = exampleStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: 1))
+        ..value = TextCellValue('متاح')
+        ..cellStyle = exampleStyle;
+    }
+
+    final encoded = excel.encode();
+    if (encoded == null) return null;
+    return Uint8List.fromList(encoded);
+  }
 
   static Uint8List? encodeCardsToExcelBytes(List<CardModel> cards) {
     if (cards.isEmpty) return null;
@@ -133,6 +206,7 @@ class CardsExcelCodec {
     required String fileName,
     required String defaultLoginUrl,
     required Set<String> existingCardNumbers,
+    bool skipFirstRow = true,
     DateTime? nowOverride,
   }) {
     try {
@@ -162,7 +236,8 @@ class CardsExcelCodec {
         );
       }
 
-      final startRow = _isHeaderRow(rows.first) ? 1 : 0;
+      // القراءة تعتمد كلياً على ترتيب الأعمدة (0..5) بغض النظر عن أسماء العناوين
+      final startRow = skipFirstRow ? 1 : 0;
       final now = nowOverride ?? DateTime.now();
       final defaultFoundAt = _formatDateTime(now);
       final normalizedDefaultUrl =
@@ -181,12 +256,12 @@ class CardsExcelCodec {
       for (int r = startRow; r < rows.length; r++) {
         final row = rows[r];
 
-        final col0 = _cellToString(_getCell(row, 0));
-        final col1 = _cellToString(_getCell(row, 1));
-        final col2 = _cellToString(_getCell(row, 2));
-        final col3 = _cellToString(_getCell(row, 3));
-        final col4 = _cellToString(_getCell(row, 4));
-        final col5 = _cellToString(_getCell(row, 5));
+        final col0 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 0));
+        final col1 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 1));
+        final col2 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 2));
+        final col3 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 3));
+        final col4 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 4));
+        final col5 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 5));
 
         // تجاهل الصفوف الفارغة تماماً
         if (col0.isEmpty &&
@@ -255,52 +330,6 @@ class CardsExcelCodec {
         errorMessage: 'تعذر قراءة ملف الإكسل. تأكد من أن الملف بصيغة (.xlsx) صالحة.',
       );
     }
-  }
-
-  static Data? _getCell(List<Data?> row, int index) {
-    if (index < 0 || index >= row.length) return null;
-    return row[index];
-  }
-
-  static bool _isHeaderRow(List<Data?> row) {
-    final c0 = _cellToString(_getCell(row, 0)).toLowerCase();
-    final c1 = _cellToString(_getCell(row, 1)).toLowerCase();
-    return c0.contains('رقم الكرت') ||
-        c0.contains('number') ||
-        c0 == 'card' ||
-        c0 == 'card_number' ||
-        c1.contains('الرابط') ||
-        c1.contains('url');
-  }
-
-  static String _cellToString(Data? cell) {
-    final val = cell?.value;
-    if (val == null) return '';
-
-    return switch (val) {
-      TextCellValue(:final value) => value.toString().trim(),
-      IntCellValue(:final value) => value.toString().trim(),
-      DoubleCellValue(:final value) =>
-        value == value.truncateToDouble()
-            ? value.toInt().toString()
-            : value.toString().trim(),
-      BoolCellValue(:final value) => value ? '1' : '0',
-      DateCellValue(:final year, :final month, :final day) =>
-        '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}',
-      TimeCellValue(:final hour, :final minute, :final second) =>
-        '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}:${second.toString().padLeft(2, '0')}',
-      DateTimeCellValue(
-        :final year,
-        :final month,
-        :final day,
-        :final hour,
-        :final minute,
-        :final second,
-      ) =>
-        '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')} '
-            '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}:${second.toString().padLeft(2, '0')}',
-      FormulaCellValue(:final formula) => formula.trim(),
-    };
   }
 
   static String _buildFoundAt(
