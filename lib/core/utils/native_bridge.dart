@@ -108,6 +108,26 @@ class NativeBridge {
     }
   }
 
+  /// جلب قائمة شبكات الواي فاي المحفوظة أو القريبة في الجهاز (أندرويد + ويندوز)
+  static Future<List<String>> getSavedWifiNetworks() async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) {
+      return await PlatformEnv.getWindowsSavedWifiNetworks();
+    }
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>(
+        'getSavedWifiNetworks',
+      );
+      if (raw == null) return const [];
+      return raw
+          .map((e) => e?.toString().trim() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toSet()
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// مشاركة النصوص وتصديرها عبر قائمة المشاركة أو الحافظة في سطح المكتب والويب
   static Future<void> shareText({required String text, String? subject}) async {
     if (PlatformEnv.isWindows || PlatformEnv.isWeb) {

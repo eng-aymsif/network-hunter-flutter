@@ -61,6 +61,8 @@ class PlatformEnv {
 
   static Future<String> getWindowsWifiSsid() async => 'شبكة المتصفح (Web)';
 
+  static Future<List<String>> getWindowsSavedWifiNetworks() async => const [];
+
   static Future<bool> isWindowsElevatedOrCapable() async => false;
 
   static Future<Map<String, dynamic>> executeWindowsMacChange(

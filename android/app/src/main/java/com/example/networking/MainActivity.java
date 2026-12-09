@@ -194,6 +194,10 @@ public class MainActivity extends FlutterActivity {
                             result.success(getCurrentWifiSsid());
                             break;
                         }
+                        case "getSavedWifiNetworks": {
+                            result.success(getSavedWifiNetworks());
+                            break;
+                        }
                         case "maximizeVolume": {
                             HunterForegroundService.maximizeDeviceVolume(getApplicationContext());
                             result.success(true);
@@ -463,6 +467,99 @@ public class MainActivity extends FlutterActivity {
         } catch (Exception ignored) {}
 
         return "";
+    }
+
+    private List<String> getSavedWifiNetworks() {
+        java.util.LinkedHashSet<String> networks = new java.util.LinkedHashSet<>();
+
+        // 1. Currently connected Wi-Fi first
+        String current = getCurrentWifiSsid();
+        if (!current.isEmpty()) {
+            networks.add(current);
+        }
+
+        // 2. Legacy configured networks (Android 9 and below)
+        try {
+            WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wifiManager != null) {
+                @SuppressWarnings("deprecation")
+                List<android.net.wifi.WifiConfiguration> configured = wifiManager.getConfiguredNetworks();
+                if (configured != null) {
+                    for (android.net.wifi.WifiConfiguration cfg : configured) {
+                        if (cfg != null && cfg.SSID != null) {
+                            String cleaned = cleanSsid(cfg.SSID);
+                            if (!cleaned.isEmpty()) {
+                                networks.add(cleaned);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // 3. Saved Wi-Fi profiles via Root on Android 10+ (if device is rooted)
+        if (isDeviceRooted()) {
+            String[] configPaths = new String[] {
+                "/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml",
+                "/data/misc/wifi/WifiConfigStore.xml",
+                "/data/misc/wifi/wpa_supplicant.conf"
+            };
+            for (String path : configPaths) {
+                Process proc = null;
+                try {
+                    proc = Runtime.getRuntime().exec(new String[] {"su", "-c", "cat " + path});
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream()));
+                    String line;
+                    java.util.regex.Pattern xmlSsid = java.util.regex.Pattern.compile("name=\"SSID\"[^>]*>(?:&quot;|\")?([^\"<&]+)(?:&quot;|\")?<");
+                    java.util.regex.Pattern confSsid = java.util.regex.Pattern.compile("ssid=\"([^\"]+)\"");
+                    while ((line = reader.readLine()) != null) {
+                        java.util.regex.Matcher m1 = xmlSsid.matcher(line);
+                        if (m1.find()) {
+                            String cleaned = cleanSsid(m1.group(1));
+                            if (!cleaned.isEmpty()) networks.add(cleaned);
+                        } else {
+                            java.util.regex.Matcher m2 = confSsid.matcher(line);
+                            if (m2.find()) {
+                                String cleaned = cleanSsid(m2.group(1));
+                                if (!cleaned.isEmpty()) networks.add(cleaned);
+                            }
+                        }
+                    }
+                    reader.close();
+                    proc.waitFor();
+                    if (networks.size() > (current.isEmpty() ? 0 : 1)) {
+                        break;
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (proc != null) {
+                        try { proc.destroy(); } catch (Exception ignored) {}
+                    }
+                }
+            }
+        }
+
+        // 4. Nearby Wi-Fi scan results (works on Android 10+ with Location permission)
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wifiManager != null && wifiManager.isWifiEnabled()) {
+                    List<android.net.wifi.ScanResult> scanResults = wifiManager.getScanResults();
+                    if (scanResults != null) {
+                        for (android.net.wifi.ScanResult sr : scanResults) {
+                            if (sr != null && sr.SSID != null) {
+                                String cleaned = cleanSsid(sr.SSID);
+                                if (!cleaned.isEmpty()) {
+                                    networks.add(cleaned);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        return new ArrayList<>(networks);
     }
 
     private String cleanSsid(String ssid) {

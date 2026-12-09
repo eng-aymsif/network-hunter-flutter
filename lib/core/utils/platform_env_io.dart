@@ -97,6 +97,38 @@ class PlatformEnv {
     return '';
   }
 
+  /// جلب قائمة شبكات الواي فاي المحفوظة في نظام ويندوز عبر netsh
+  static Future<List<String>> getWindowsSavedWifiNetworks() async {
+    if (!Platform.isWindows || isFlutterTest) return const [];
+    final profiles = <String>{};
+    try {
+      final current = await getWindowsWifiSsid();
+      if (current.isNotEmpty) profiles.add(current);
+
+      final res = await Process.run(
+        'netsh',
+        ['wlan', 'show', 'profiles'],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      ).timeout(const Duration(seconds: 4));
+
+      final output = res.stdout.toString();
+      for (final rawLine in output.split('\n')) {
+        final line = rawLine.trim();
+        if (line.contains(':') &&
+            (line.toLowerCase().contains('profile') ||
+                line.contains('ملف تعريف'))) {
+          final idx = line.indexOf(':');
+          final name = line.substring(idx + 1).trim();
+          if (name.isNotEmpty) {
+            profiles.add(name);
+          }
+        }
+      }
+    } catch (_) {}
+    return profiles.toList();
+  }
+
   /// التحقق مما إذا كان التطبيق يعمل بصلاحيات مسؤول (Administrator) في ويندوز أو إمكانية تعديل محول الشبكة
   static Future<bool> isWindowsElevatedOrCapable() async {
     if (!Platform.isWindows || isFlutterTest) return false;
