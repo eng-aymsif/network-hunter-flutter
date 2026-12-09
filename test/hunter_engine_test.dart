@@ -15,7 +15,12 @@ class TestMockDatabase implements HunterDatabase {
   Future<void> setState(String key, String value) async => state[key] = value;
 
   @override
-  Future<bool> saveFoundCard(String cardNumber, String loginUrl, {String notes = ''}) async {
+  Future<bool> saveFoundCard(
+    String cardNumber,
+    String loginUrl, {
+    String notes = '',
+    String wifiName = '',
+  }) async {
     foundCards.add(cardNumber);
     return true;
   }
@@ -240,14 +245,76 @@ void main() {
       expect(results, {'9001': true, '7777': false, '3050': true});
       expect(callbackResults, results);
 
-      // Logout + erase-cookie should be invoked for each of the 2 available cards
+      // Fast availability logout is enabled by default: 1 GET /logout per available card
       final logoutCalls = http.getUrls.where((u) => u.contains('/logout')).toList();
-      expect(logoutCalls.length, 4);
+      expect(logoutCalls.length, 2);
 
       // Must NOT mutate last_tested_number, foundCards, or testedCards
       expect(await db.getState('last_tested_number'), '1000');
       expect(db.foundCards, isEmpty);
       expect(db.testedCards, isEmpty);
+    });
+
+    test('skips delayBetween after successful card when skipDelayAfterSuccessInAvailability is true', () async {
+      final db = TestMockDatabase();
+      final http = TestMockHttpClient();
+      http.onCardCheck = (card) => card == '1001' ? 'SUCCESS' : 'INVALID';
+
+      final recordedDelays = <Duration>[];
+      final recordingDelayer = _RecordingDelayer(recordedDelays);
+
+      final engine = HunterEngine(
+        db: db,
+        connectivityChecker: TestMockConnectivityChecker(connected: true),
+        soundPlayer: TestMockSoundPlayer(),
+        unbanHandler: TestMockUnbanHandler(),
+        delayer: recordingDelayer,
+        httpClient: http,
+      );
+
+      final results = await engine.checkCardsAvailability(
+        cardNumbers: ['1001', '1002', '1003'],
+        config: SettingsModel(
+          url: 'http://a.com',
+          useWebView: false,
+          delayBetween: 10.0,
+          fastAvailabilityLogout: true,
+          skipDelayAfterSuccessInAvailability: true,
+        ),
+      );
+
+      expect(results, {'1001': true, '1002': false, '1003': false});
+      // After 1001 (success) -> NO 10s delay; after 1002 (failure) -> ONE 10s delay
+      final tenSecDelays = recordedDelays
+          .where((d) => d.inSeconds == 10)
+          .toList();
+      expect(tenSecDelays.length, 1);
+    });
+
+    test('parses remaining time and data from portal status and logout HTML', () {
+      const statusHtml = '''
+        <script type="text/javascript">
+          var time2 = "7h31m8s";
+          var by = "853.2 MiB";
+        </script>
+      ''';
+      final snap = CardPortalSnapshot.tryParseFromText(statusHtml);
+      expect(snap, isNotNull);
+      expect(snap!.remainingTime, contains('7 ساعات'));
+      expect(snap.remainingTime, contains('31 دقيقة'));
+      expect(snap.remainingData, '853.2 MiB');
+      expect(snap.formatSummary(), contains('الوقت المتبقي:'));
+      expect(snap.formatSummary(), contains('التحميل المتبقي: 853.2 MiB'));
+
+      const unlimitedHtml = '''
+        <script type="text/javascript">
+          var time2 = "1d2h";
+          var by = "unlimited";
+        </script>
+      ''';
+      final unlimitedSnap = CardPortalSnapshot.tryParseFromText(unlimitedHtml);
+      expect(unlimitedSnap, isNotNull);
+      expect(unlimitedSnap!.remainingData, 'مفتوح');
     });
 
     test('retries same card on transient inconclusive response before advancing', () async {
@@ -319,4 +386,14 @@ void main() {
       expect(results, {'1111': false});
     });
   });
+}
+
+class _RecordingDelayer implements HunterDelayer {
+  final List<Duration> recorded;
+  _RecordingDelayer(this.recorded);
+
+  @override
+  Future<void> delay(Duration duration) async {
+    recorded.add(duration);
+  }
 }

@@ -536,7 +536,57 @@ void main() {
       expect(c.loginUrl, 'http://fallback.local');
       expect(c.foundAt, '2026-12-06 10:30:00');
       expect(c.isUsed, isFalse);
-      expect(c.isAvailable, isTrue);
+      expect(c.isAvailable, isNull);
+    });
+
+    test('CardModel 3-state availability and separated autoNotes vs user notes', () {
+      final unchecked = CardModel(
+        id: 1,
+        cardNumber: '998877',
+        loginUrl: 'http://a.com',
+        foundAt: '2026-12-09 01:00:00',
+        notes: 'ملاحظة المستخدم الخاصة',
+      );
+      expect(unchecked.isAvailable, isNull);
+      expect(unchecked.autoNotes, '');
+      expect(unchecked.notes, 'ملاحظة المستخدم الخاصة');
+
+      final updated = unchecked.copyWith(
+        isAvailable: true,
+        autoNotes: 'الوقت المتبقي: 7 ساعات • التحميل المتبقي: 853.2 MiB',
+      );
+      expect(updated.isAvailable, isTrue);
+      expect(updated.notes, 'ملاحظة المستخدم الخاصة');
+      expect(updated.autoNotes, contains('853.2 MiB'));
+
+      final resetToUnchecked = updated.copyWith(isAvailable: null);
+      expect(resetToUnchecked.isAvailable, isNull);
+      expect(resetToUnchecked.notes, 'ملاحظة المستخدم الخاصة');
+
+      final roundTrip = CardModel.fromMap(updated.toMap());
+      expect(roundTrip.isAvailable, isTrue);
+      expect(roundTrip.notes, 'ملاحظة المستخدم الخاصة');
+      expect(roundTrip.autoNotes, updated.autoNotes);
+    });
+
+    test('SettingsModel fast logout and skip delay defaults and serialization', () {
+      final defaults = SettingsModel();
+      expect(defaults.fastAvailabilityLogout, isTrue);
+      expect(defaults.skipDelayAfterSuccessInAvailability, isTrue);
+      expect(defaults.fastHuntingLogout, isFalse);
+      expect(defaults.skipDelayAfterSuccessInHunting, isFalse);
+
+      final custom = defaults.copyWith(
+        fastAvailabilityLogout: false,
+        skipDelayAfterSuccessInAvailability: false,
+        fastHuntingLogout: true,
+        skipDelayAfterSuccessInHunting: true,
+      );
+      final restored = SettingsModel.fromMap(custom.toMap());
+      expect(restored.fastAvailabilityLogout, isFalse);
+      expect(restored.skipDelayAfterSuccessInAvailability, isFalse);
+      expect(restored.fastHuntingLogout, isTrue);
+      expect(restored.skipDelayAfterSuccessInHunting, isTrue);
     });
 
     test('Settings Excel export/import round-trip, validation, and enableExcelImportExport default', () async {
@@ -796,6 +846,134 @@ void main() {
       expect(ExcelCellUtils.getCell(const [], 0), isNull);
       expect(ExcelCellUtils.getCell(const [], -1), isNull);
       expect(ExcelCellUtils.cellToString(null), '');
+    });
+
+    test('PortalSessionService rejects loose login-page words and distinguishes 3-way outcomes', () {
+      const service = PortalSessionService();
+      // Loose words on login pages MUST NOT trigger false-positive success
+      expect(service.isSuccessBody('<html>مرحباً بكم في شبكة الواي فاي</html>'), isFalse);
+      expect(service.isSuccessBody('<a href="/logout">Welcome</a>'), isFalse);
+      expect(service.isSuccessBody('Connected to WiFi login page'), isFalse);
+
+      // Strict /status indicators MUST be accepted
+      expect(service.isSuccessBody('الوقت المتبقي 7 ساعات'), isTrue);
+      expect(service.isSuccessBody('التحميل المتبقي 853.2 MiB'), isTrue);
+      expect(service.isSuccessBody('اضغط هنا لتسجيل الخروج'), isTrue);
+      expect(service.isSuccessBody('You are logged in'), isTrue);
+    });
+
+    test('CardsExcelCodec round-trips wifiName in column G and keeps 6-col backward compatibility', () {
+      final cards = [
+        CardModel(
+          cardNumber: '880011',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-09 02:00:00',
+          isUsed: false,
+          isAvailable: true,
+          wifiName: 'YemenNet_Cafe',
+        ),
+        CardModel(
+          cardNumber: '880022',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-09 02:01:00',
+          isUsed: true,
+          isAvailable: null,
+          wifiName: '',
+        ),
+      ];
+      final bytes = CardsExcelCodec.encodeCardsToExcelBytes(cards);
+      expect(bytes, isNotNull);
+
+      final preview = CardsExcelCodec.parseCardsFromExcelBytes(
+        bytes!,
+        fileName: 'wifi_cards.xlsx',
+        defaultLoginUrl: 'http://a.com',
+        existingCardNumbers: const {},
+      );
+      expect(preview.hasError, isFalse);
+      expect(preview.cardsToImport.length, 2);
+      expect(preview.cardsToImport[0].wifiName, 'YemenNet_Cafe');
+      expect(preview.cardsToImport[1].wifiName, '');
+      expect(preview.cardsToImport[1].isAvailable, isNull);
+    });
+
+    test('CardsProvider skips mismatched Wi-Fi cards in availability check and aborts auto-login when Wi-Fi is off', () async {
+      final helper = HiveHelper.instance;
+      await helper.init();
+      await helper.clearAllCards();
+
+      await helper.importCardsBatch([
+        CardModel(
+          cardNumber: '9101',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-09 02:00:00',
+          isAvailable: null,
+          wifiName: 'Other_WiFi',
+        ),
+        CardModel(
+          cardNumber: '9102',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-09 02:01:00',
+          isAvailable: null,
+          wifiName: 'My_WiFi',
+        ),
+      ]);
+
+      final provider = CardsProvider();
+      await provider.loadCards();
+
+      // 1. All selected cards belong to a different Wi-Fi => skipped without mutating availability
+      final otherOnly = provider.cards.where((c) => c.cardNumber == '9101').toList();
+      final summary = await provider.checkBatchAvailability(
+        otherOnly,
+        SettingsModel(useWebView: false, delayBetween: 0),
+        currentWifiOverride: 'My_WiFi',
+      );
+      expect(summary.totalCount, 1);
+      expect(summary.skippedMismatchItems.length, 1);
+      expect(summary.checkedCount, 0);
+      final afterSkip = provider.cards.firstWhere((c) => c.cardNumber == '9101');
+      expect(afterSkip.isAvailable, isNull);
+
+      // 2. Auto-login with Wi-Fi disconnected (empty SSID) => stops immediately without touching cards
+      final autoResOffline = await provider.triggerAutoLoginIfNeeded(
+        config: SettingsModel(
+          autoLoginWithHuntedCards: true,
+          useWebView: false,
+        ),
+        isEngineRunning: false,
+        forceAttempt: true,
+        currentWifiOverride: '',
+      );
+      expect(autoResOffline, isNull);
+      expect(
+        provider.cards.firstWhere((c) => c.cardNumber == '9102').isUsed,
+        isFalse,
+      );
+
+      // 3. Auto-login on a Wi-Fi that matches NO unused cards => skips all without touching cards
+      final autoResMismatch = await provider.triggerAutoLoginIfNeeded(
+        config: SettingsModel(
+          autoLoginWithHuntedCards: true,
+          useWebView: false,
+        ),
+        isEngineRunning: false,
+        forceAttempt: true,
+        currentWifiOverride: 'Third_WiFi',
+      );
+      expect(autoResMismatch, isNull);
+      expect(provider.unusedCount, 2);
+
+      // 4. Bulk Wi-Fi update updates selected cards
+      final card9101 = provider.cards.firstWhere((c) => c.cardNumber == '9101');
+      provider.selectCardIds([card9101.id!]);
+      await provider.updateSelectedCardsWifiName('My_WiFi');
+      expect(
+        provider.cards.firstWhere((c) => c.cardNumber == '9101').wifiName,
+        'My_WiFi',
+      );
+
+      await helper.clearAllCards();
     });
   });
 }
