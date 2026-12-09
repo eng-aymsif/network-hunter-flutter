@@ -598,12 +598,6 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                                           spacing: 4,
                                           runSpacing: 4,
                                           children: [
-                                            if (card.wifiName.isNotEmpty)
-                                              _buildWifiBadge(
-                                                context,
-                                                card.wifiName,
-                                                cardsProv.currentWifiSsid,
-                                              ),
                                             _buildAvailabilityBadge(
                                               context,
                                               card.isAvailable,
@@ -640,6 +634,14 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                                         ),
                                       ],
                                     ),
+                                    if (card.wifiName.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      _buildWifiBadge(
+                                        context,
+                                        card.wifiName,
+                                        cardsProv.currentWifiSsid,
+                                      ),
+                                    ],
                                     if (card.autoNotes.isNotEmpty) ...[
                                       const SizedBox(height: 6),
                                       Container(
@@ -1536,29 +1538,35 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
         cardWifi.trim().toLowerCase() == currentWifi.trim().toLowerCase();
     final color = matchesCurrent ? AppColors.success : AppColors.warning;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: isDark ? 0.2 : 0.12),
-        borderRadius: BorderRadius.circular(12),
+        color: color.withValues(alpha: isDark ? 0.16 : 0.1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: color.withValues(alpha: 0.28),
+          width: 0.7,
+        ),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            matchesCurrent ? Icons.wifi_rounded : Icons.wifi_off_rounded,
-            size: 12.5,
-            color: color,
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(
+              matchesCurrent ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+              size: 14,
+              color: color,
+            ),
           ),
-          const SizedBox(width: 4),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 96),
+          const SizedBox(width: 6),
+          Expanded(
             child: Text(
-              cardWifi,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              'الشبكة: $cardWifi',
+              softWrap: true,
               style: TextStyle(
                 fontFamily: 'Cairo',
-                fontSize: 10.5,
+                fontSize: 11.5,
                 fontWeight: FontWeight.bold,
                 color: color,
               ),
