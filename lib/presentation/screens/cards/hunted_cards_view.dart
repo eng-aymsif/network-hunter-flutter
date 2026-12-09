@@ -9,7 +9,7 @@ import 'package:networking/presentation/providers/logs_provider.dart';
 import 'package:networking/presentation/providers/settings_provider.dart';
 import 'package:networking/presentation/screens/cards/cards_dialogs.dart';
 
-/// التبويب الأول: الكروت المصطادة بنجاح (التخطيط المدمج الذكي + الفلاتر + شريط العمليات السياقي)
+/// التبويب الأول: الكروت المصطادة بنجاح (هيدر ذكي عائم قابل للاختفاء + بطاقات عصرية + إبراز الكرت المتصل)
 class HuntedCardsView extends StatefulWidget {
   final CardsProvider cardsProv;
   final SettingsProvider settingsProv;
@@ -72,10 +72,10 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
       if (isMultiColumn) {
         final crossAxisCount = (maxWidth / 540).ceil().clamp(2, 6);
         final rowIndex = targetIndex ~/ crossAxisCount;
-        estimatedOffset = rowIndex * 132.0 - (position.viewportDimension * 0.35);
+        estimatedOffset = rowIndex * 148.0 - (position.viewportDimension * 0.35);
       } else {
         estimatedOffset =
-            targetIndex * 116.0 - (position.viewportDimension * 0.35);
+            targetIndex * 128.0 - (position.viewportDimension * 0.35);
       }
       final clamped = estimatedOffset.clamp(
         position.minScrollExtent,
@@ -106,786 +106,1038 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
   Widget build(BuildContext context) {
     final cardsProv = widget.cardsProv;
     final settingsProv = widget.settingsProv;
-    final cards = cardsProv.cards;
+    final enableWifiName = settingsProv.settings.enableCardWifiName;
+    final cards = cardsProv.getFilteredCards(
+      enableCardWifiName: enableWifiName,
+    );
     final isSelectionMode = cardsProv.isSelectionMode;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    // ارتفاع الهيدر العائم القابل للاختفاء التلقائي عند التمرير
+    final double floatingHeaderHeight = enableWifiName ? 138.0 : 100.0;
+
     return Column(
       children: [
-        // 1. التخطيط المدمج الذكي: شريط البحث والأدوات + فلاتر تفاعلية بالعدادات
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          color: Theme.of(context).cardColor,
-          child: Column(
-            children: [
-              if (!isSelectionMode)
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _huntedSearchCtrl,
-                        onChanged: (q) => cardsProv.setSearchQuery(q),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: 'البحث عن رقم كرت...',
-                          hintStyle: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 12.5,
-                          ),
-                          prefixIcon: const Icon(Icons.search, size: 20),
-                          prefixIconConstraints: const BoxConstraints(
-                            minWidth: 38,
-                            minHeight: 36,
-                          ),
-                          suffixIcon: cardsProv.searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear, size: 18),
-                                  onPressed: () {
-                                    _huntedSearchCtrl.clear();
-                                    cardsProv.setSearchQuery('');
-                                  },
-                                )
-                              : null,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            borderSide: BorderSide(color: Colors.grey.shade300),
-                          ),
-                          filled: true,
-                          fillColor: Theme.of(context).scaffoldBackgroundColor,
-                        ),
-                      ),
-                    ),
-                    if (settingsProv.settings.enableExcelImportExport) ...[
-                      const SizedBox(width: 4),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'استيراد كروت من ملف Excel (.xlsx)',
-                        icon: const Icon(
-                          Icons.file_upload_rounded,
-                          color: AppColors.success,
-                        ),
-                        onPressed: () => CardsDialogs.showExcelImportDialog(
-                          context,
-                          cardsProv,
-                          settingsProv,
-                        ),
-                      ),
-                    ],
-                    PopupMenuButton<String>(
-                      tooltip: 'أدوات القائمة',
-                      icon: const Icon(Icons.more_vert_rounded),
-                      onSelected: (value) async {
-                        switch (value) {
-                          case 'select_all':
-                            cardsProv.selectAll();
-                          case 'select_unused':
-                            cardsProv.selectUnused();
-                          case 'logout_purge':
-                            await _handleManualLogoutAndPurge(context);
-                          case 'clear_all':
-                            CardsDialogs.confirmClearAll(context, cardsProv);
-                        }
-                      },
-                      itemBuilder: (ctx) => [
-                        const PopupMenuItem(
-                          value: 'select_all',
-                          child: Row(
-                            children: [
-                              Icon(Icons.select_all, size: 18),
-                              SizedBox(width: 8),
-                              Text(
-                                'تحديد الكل (المعروض حالياً)',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const PopupMenuItem(
-                          value: 'select_unused',
-                          child: Row(
-                            children: [
-                              Icon(Icons.filter_alt_outlined, size: 18),
-                              SizedBox(width: 8),
-                              Text(
-                                'تحديد الكروت غير المستخدمة',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const PopupMenuDivider(),
-                        PopupMenuItem(
-                          value: 'logout_purge',
-                          enabled: !cardsProv.isLoggingOut,
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.logout_rounded,
-                                size: 18,
-                                color: AppColors.danger,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                cardsProv.isLoggingOut
-                                    ? 'جاري تسجيل الخروج...'
-                                    : 'تسجيل الخروج ومسح الكوكيز والكاش',
-                                style: const TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontSize: 12.5,
-                                  color: AppColors.danger,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const PopupMenuItem(
-                          value: 'clear_all',
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.delete_sweep,
-                                size: 18,
-                                color: AppColors.danger,
-                              ),
-                              SizedBox(width: 8),
-                              Text(
-                                'مسح كافة الكروت المصطادة',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontSize: 12.5,
-                                  color: AppColors.danger,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                )
-              else
-                _buildSelectionActionBar(
-                  context,
-                  cardsProv,
-                  settingsProv,
-                  isDark,
-                ),
-              const SizedBox(height: 6),
-              _buildLiveWifiBar(context, cardsProv, settingsProv, isDark),
-              const SizedBox(height: 6),
-              SizedBox(
-                height: 34,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    _buildFilterChip(
-                      context: context,
-                      label: 'الكل',
-                      count: cardsProv.totalCount,
-                      selected: cardsProv.activeFilter == CardFilterType.all,
-                      color: AppColors.primary,
-                      onSelected: () => cardsProv.setFilter(CardFilterType.all),
-                    ),
-                    const SizedBox(width: 6),
-                    _buildFilterChip(
-                      context: context,
-                      label: 'متاح',
-                      count: cardsProv.availableCount,
-                      selected:
-                          cardsProv.activeFilter == CardFilterType.available,
-                      color: AppColors.success,
-                      onSelected: () =>
-                          cardsProv.setFilter(CardFilterType.available),
-                    ),
-                    const SizedBox(width: 6),
-                    _buildFilterChip(
-                      context: context,
-                      label: 'غير متاح',
-                      count: cardsProv.unavailableCount,
-                      selected:
-                          cardsProv.activeFilter == CardFilterType.unavailable,
-                      color: AppColors.danger,
-                      onSelected: () =>
-                          cardsProv.setFilter(CardFilterType.unavailable),
-                    ),
-                    const SizedBox(width: 6),
-                    _buildFilterChip(
-                      context: context,
-                      label: 'غير مفحوص',
-                      count: cardsProv.uncheckedCount,
-                      selected:
-                          cardsProv.activeFilter == CardFilterType.unchecked,
-                      color: Colors.blueGrey,
-                      onSelected: () =>
-                          cardsProv.setFilter(CardFilterType.unchecked),
-                    ),
-                    const SizedBox(width: 6),
-                    _buildFilterChip(
-                      context: context,
-                      label: 'غير مستخدم',
-                      count: cardsProv.unusedCount,
-                      selected: cardsProv.activeFilter == CardFilterType.unused,
-                      color: AppColors.accent,
-                      onSelected: () =>
-                          cardsProv.setFilter(CardFilterType.unused),
-                    ),
-                    const SizedBox(width: 6),
-                    _buildFilterChip(
-                      context: context,
-                      label: 'مستخدم',
-                      count: cardsProv.usedCount,
-                      selected: cardsProv.activeFilter == CardFilterType.used,
-                      color: AppColors.purple,
-                      onSelected: () =>
-                          cardsProv.setFilter(CardFilterType.used),
-                    ),
-                  ],
-                ),
-              ),
-              if (cardsProv.isCheckingBatch) ...[
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? AppColors.primary.withValues(alpha: 0.16)
-                        : AppColors.primaryLight,
-                    borderRadius: BorderRadius.circular(8),
+        // شريط التحديد المتعدد وشريط تقدم فحص التوافر يبقيان ثابتين فقط أثناء نشاطهما
+        if (isSelectionMode || cardsProv.isCheckingBatch)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            color: Theme.of(context).cardColor,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isSelectionMode)
+                  _buildSelectionActionBar(
+                    context,
+                    cardsProv,
+                    settingsProv,
+                    isDark,
                   ),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              cardsProv.batchCheckStatus,
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          TextButton.icon(
-                            onPressed: () =>
-                                cardsProv.stopBatchAvailabilityCheck(),
-                            icon: const Icon(
-                              Icons.stop_circle_outlined,
-                              size: 16,
-                              color: AppColors.danger,
-                            ),
-                            label: Text(
-                              cardsProv.isStoppingBatch
-                                  ? 'فرض الإيقاف'
-                                  : 'إيقاف',
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.danger,
-                              ),
-                            ),
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      LinearProgressIndicator(value: cardsProv.batchProgress),
-                    ],
-                  ),
-                ),
+                if (cardsProv.isCheckingBatch) ...[
+                  if (isSelectionMode) const SizedBox(height: 6),
+                  _buildBatchProgressBanner(cardsProv, isDark),
+                ],
               ],
-            ],
+            ),
           ),
-        ),
-        const Divider(height: 1),
 
-        // 2. قائمة الكروت المصطادة
+        // محتوى التبويب مع هيدر ذكي يختفي عند التمرير للأسفل ويعود فوراً عند التمرير للأعلى
         Expanded(
           child: cardsProv.isLoading
               ? const Center(child: CircularProgressIndicator())
-              : cards.isEmpty
-                  ? Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.inventory_2_outlined,
-                              size: 60,
-                              color: Colors.grey.shade400,
-                            ),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'لا توجد كروت مصطادة حتى الآن',
-                              style: TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 14,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
+              : LayoutBuilder(
+                  builder: (context, listConstraints) {
+                    final isMultiColumn = listConstraints.maxWidth >= 760;
+                    _scheduleAutoScrollToCheckingCard(
+                      cards,
+                      cardsProv.currentlyCheckingCardId,
+                      isMultiColumn,
+                      listConstraints.maxWidth,
+                    );
+
+                    return CustomScrollView(
+                      controller: _cardsScrollController,
+                      physics: const AlwaysScrollableScrollPhysics(
+                        parent: BouncingScrollPhysics(),
                       ),
-                    )
-                  : LayoutBuilder(
-                      builder: (context, listConstraints) {
-                        final isMultiColumn = listConstraints.maxWidth >= 760;
-                        _scheduleAutoScrollToCheckingCard(
-                          cards,
-                          cardsProv.currentlyCheckingCardId,
-                          isMultiColumn,
-                          listConstraints.maxWidth,
-                        );
-
-                        Widget buildCardItem(BuildContext context, int index) {
-                          final card = cards[index];
-                          final isSelected =
-                              cardsProv.selectedIds.contains(card.id);
-                          final checkState =
-                              cardsProv.getCardCheckState(card.id);
-                          final isCurrentlyChecking =
-                              checkState == CardAvailabilityCheckState.checking;
-                          final itemKey = card.id != null
-                              ? _cardItemKeys.putIfAbsent(
-                                  card.id!,
-                                  () => GlobalKey(),
-                                )
-                              : null;
-
-                          return Card(
-                            key: itemKey,
-                            elevation: isCurrentlyChecking
-                                ? 4
-                                : (isSelected ? 3 : 1),
-                            color: isCurrentlyChecking
-                                ? (isDark
-                                    ? AppColors.primary.withValues(alpha: 0.16)
-                                    : AppColors.primary.withValues(alpha: 0.06))
-                                : null,
-                            margin: EdgeInsets.zero,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(
-                                color: isCurrentlyChecking
-                                    ? AppColors.primary
-                                    : (isSelected
-                                        ? AppColors.primary
-                                        : Colors.transparent),
-                                width: isCurrentlyChecking ? 2.0 : 1.5,
+                      slivers: [
+                        if (!isSelectionMode)
+                          SliverPersistentHeader(
+                            floating: true,
+                            delegate: _FloatingCardsHeaderDelegate(
+                              height: floatingHeaderHeight,
+                              child: Container(
+                                padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).cardColor,
+                                  border: Border(
+                                    bottom: BorderSide(
+                                      color: Theme.of(context)
+                                          .dividerColor
+                                          .withValues(alpha: 0.4),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _buildSearchToolbarRow(
+                                      context,
+                                      cardsProv,
+                                      settingsProv,
+                                    ),
+                                    if (enableWifiName) ...[
+                                      const SizedBox(height: 5),
+                                      _buildLiveWifiBar(
+                                        context,
+                                        cardsProv,
+                                        settingsProv,
+                                        isDark,
+                                      ),
+                                    ],
+                                    const SizedBox(height: 5),
+                                    _buildFilterChipsRow(context, cardsProv),
+                                  ],
+                                ),
                               ),
                             ),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () {
-                                if (isSelectionMode && card.id != null) {
-                                  cardsProv.toggleSelectCard(card.id!);
-                                } else {
-                                  CardsDialogs.showCardOptionsSheet(
-                                    context,
-                                    card,
-                                    cardsProv,
-                                    settingsProv,
-                                  );
-                                }
-                              },
-                              onLongPress: () {
-                                if (card.id != null) {
-                                  cardsProv.toggleSelectCard(card.id!);
-                                }
-                              },
+                          ),
+                        if (cards.isEmpty)
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: Center(
                               child: Padding(
-                                padding: const EdgeInsets.all(12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 24,
+                                ),
                                 child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Expanded(
-                                          child: Row(
-                                            children: [
-                                              if (isSelectionMode)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsetsDirectional
-                                                          .only(end: 4),
-                                                  child: Checkbox(
-                                                    visualDensity:
-                                                        VisualDensity.compact,
-                                                    materialTapTargetSize:
-                                                        MaterialTapTargetSize
-                                                            .shrinkWrap,
-                                                    value: isSelected,
-                                                    onChanged: (_) {
-                                                      if (card.id != null) {
-                                                        cardsProv
-                                                            .toggleSelectCard(
-                                                              card.id!,
-                                                            );
-                                                      }
-                                                    },
-                                                  ),
-                                                ),
-                                              Icon(
-                                                card.isUsed
-                                                    ? Icons.check_circle
-                                                    : Icons
-                                                        .radio_button_unchecked,
-                                                color: card.isUsed
-                                                    ? Colors.grey
-                                                    : AppColors.success,
-                                                size: 20,
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Flexible(
-                                                child: Text(
-                                                  card.cardNumber,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontFamily: 'Consolas',
-                                                    fontSize: 17,
-                                                    fontWeight: FontWeight.bold,
-                                                    color: card.isUsed
-                                                        ? Colors.grey
-                                                        : AppColors.primary,
-                                                    decoration: card.isUsed
-                                                        ? TextDecoration
-                                                            .lineThrough
-                                                        : null,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Wrap(
-                                          spacing: 4,
-                                          runSpacing: 4,
-                                          children: [
-                                            _buildAvailabilityBadge(
-                                              context,
-                                              card.isAvailable,
-                                              checkState: checkState,
-                                            ),
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 8,
-                                                    vertical: 3,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: card.isUsed
-                                                    ? Colors.grey.shade200
-                                                    : AppColors.successLight,
-                                                borderRadius:
-                                                    BorderRadius.circular(12),
-                                              ),
-                                              child: Text(
-                                                card.isUsed
-                                                    ? '✅ مستخدم'
-                                                    : '⭕ غير مستخدم',
-                                                style: TextStyle(
-                                                  fontFamily: 'Cairo',
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: card.isUsed
-                                                      ? Colors.grey.shade700
-                                                      : AppColors.success,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
+                                    Container(
+                                      padding: const EdgeInsets.all(18),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primary
+                                            .withValues(alpha: 0.08),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(
+                                        Icons.inventory_2_outlined,
+                                        size: 46,
+                                        color: Colors.grey.shade400,
+                                      ),
                                     ),
-                                    if (card.wifiName.isNotEmpty) ...[
-                                      const SizedBox(height: 6),
-                                      _buildWifiBadge(
-                                        context,
-                                        card.wifiName,
-                                        cardsProv.currentWifiSsid,
+                                    const SizedBox(height: 12),
+                                    const Text(
+                                      'لا توجد كروت مطابقة للعرض حالياً',
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.grey,
                                       ),
-                                    ],
-                                    if (card.autoNotes.isNotEmpty) ...[
-                                      const SizedBox(height: 6),
-                                      Container(
-                                        width: double.infinity,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 4,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: isDark
-                                              ? AppColors.primary
-                                                  .withValues(alpha: 0.16)
-                                              : Colors.blueGrey
-                                                  .withValues(alpha: 0.08),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                          border: Border.all(
-                                            color: AppColors.primary
-                                                .withValues(alpha: 0.2),
-                                            width: 0.7,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            const Padding(
-                                              padding: EdgeInsets.only(top: 2),
-                                              child: Icon(
-                                                Icons.info_outline_rounded,
-                                                size: 13.5,
-                                                color: AppColors.accent,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Expanded(
-                                              child: Text(
-                                                card.autoNotes,
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontFamily: 'Cairo',
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: isDark
-                                                      ? Colors.grey.shade200
-                                                      : Colors.blueGrey.shade800,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                    if (settingsProv.settings.enableCardNotes &&
-                                        card.notes.isNotEmpty) ...[
-                                      const SizedBox(height: 5),
-                                      Container(
-                                        width: double.infinity,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: isDark
-                                              ? AppColors.accent
-                                                  .withValues(alpha: 0.14)
-                                              : AppColors.primaryLight
-                                                  .withValues(alpha: 0.55),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            const Padding(
-                                              padding: EdgeInsets.only(top: 2),
-                                              child: Icon(
-                                                Icons.sticky_note_2_outlined,
-                                                size: 14,
-                                                color: AppColors.primary,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Expanded(
-                                              child: Text(
-                                                card.notes,
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontFamily: 'Cairo',
-                                                  fontSize: 11.5,
-                                                  color: isDark
-                                                      ? Colors.grey.shade200
-                                                      : Colors.black87,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            'التاريخ: ${card.foundAt}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontFamily: 'Cairo',
-                                              fontSize: 11,
-                                              color: Colors.grey,
-                                            ),
-                                          ),
-                                        ),
-                                        Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            IconButton(
-                                              tooltip: 'تبديل حالة الاستخدام',
-                                              icon: Icon(
-                                                card.isUsed
-                                                    ? Icons.undo
-                                                    : Icons.check,
-                                                size: 18,
-                                                color: AppColors.primary,
-                                              ),
-                                              onPressed: () {
-                                                if (card.id != null) {
-                                                  cardsProv
-                                                      .toggleUsed(card.id!);
-                                                }
-                                              },
-                                            ),
-                                            IconButton(
-                                              tooltip: 'نسخ الرقم',
-                                              icon: const Icon(
-                                                Icons.copy,
-                                                size: 18,
-                                                color: AppColors.accent,
-                                              ),
-                                              onPressed: () {
-                                                cardsProv.copyCardNumber(
-                                                  card.cardNumber,
-                                                );
-                                                ScaffoldMessenger.of(
-                                                  context,
-                                                ).showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      'تم نسخ الرقم: ${card.cardNumber}',
-                                                      style: const TextStyle(
-                                                        fontFamily: 'Cairo',
-                                                      ),
-                                                    ),
-                                                    duration: const Duration(
-                                                      seconds: 1,
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                            IconButton(
-                                              tooltip: 'حذف',
-                                              icon: const Icon(
-                                                Icons.delete_outline,
-                                                size: 18,
-                                                color: AppColors.danger,
-                                              ),
-                                              onPressed: () {
-                                                if (card.id != null) {
-                                                  CardsDialogs.confirmDeleteCard(
-                                                    context,
-                                                    cardsProv,
-                                                    card.id!,
-                                                    card.cardNumber,
-                                                  );
-                                                }
-                                              },
-                                            ),
-                                            IconButton(
-                                              tooltip: 'المزيد من الإجراءات',
-                                              icon: const Icon(
-                                                Icons.more_vert_rounded,
-                                                size: 18,
-                                                color: AppColors.primary,
-                                              ),
-                                              onPressed: () {
-                                                CardsDialogs
-                                                    .showCardOptionsSheet(
-                                                  context,
-                                                  card,
-                                                  cardsProv,
-                                                  settingsProv,
-                                                );
-                                              },
-                                            ),
-                                          ],
-                                        ),
-                                      ],
                                     ),
                                   ],
                                 ),
                               ),
                             ),
-                          );
-                        }
-
-                        if (isMultiColumn) {
-                          return GridView.builder(
-                            controller: _cardsScrollController,
-                            padding: const EdgeInsets.fromLTRB(14, 14, 14, 32),
-                            gridDelegate:
-                                SliverGridDelegateWithMaxCrossAxisExtent(
-                                  maxCrossAxisExtent: 540,
-                                  mainAxisExtent:
-                                      settingsProv.settings.enableCardNotes
-                                          ? 182
-                                          : 148,
-                                  crossAxisSpacing: 12,
-                                  mainAxisSpacing: 10,
+                          )
+                        else if (isMultiColumn)
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 32),
+                            sliver: SliverGrid(
+                              gridDelegate:
+                                  SliverGridDelegateWithMaxCrossAxisExtent(
+                                    maxCrossAxisExtent: 540,
+                                    mainAxisExtent:
+                                        (settingsProv.settings.enableCardNotes
+                                                ? 196
+                                                : 162) +
+                                            (enableWifiName ? 34 : 0),
+                                    crossAxisSpacing: 12,
+                                    mainAxisSpacing: 10,
+                                  ),
+                              delegate: SliverChildBuilderDelegate(
+                                (ctx, index) => _buildModernCardItem(
+                                  ctx,
+                                  cards[index],
+                                  cardsProv,
+                                  settingsProv,
+                                  isDark,
+                                  isSelectionMode,
+                                  enableWifiName,
                                 ),
-                            itemCount: cards.length,
-                            itemBuilder: buildCardItem,
-                          );
-                        }
-
-                        return ListView.separated(
-                          controller: _cardsScrollController,
-                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
-                          itemCount: cards.length,
-                          separatorBuilder: (context, index) =>
-                              const SizedBox(height: 8),
-                          itemBuilder: buildCardItem,
-                        );
-                      },
-                    ),
+                                childCount: cards.length,
+                              ),
+                            ),
+                          )
+                        else
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 32),
+                            sliver: SliverList(
+                              delegate: SliverChildBuilderDelegate(
+                                (ctx, index) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: _buildModernCardItem(
+                                    ctx,
+                                    cards[index],
+                                    cardsProv,
+                                    settingsProv,
+                                    isDark,
+                                    isSelectionMode,
+                                    enableWifiName,
+                                  ),
+                                ),
+                                childCount: cards.length,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSearchToolbarRow(
+    BuildContext context,
+    CardsProvider cardsProv,
+    SettingsProvider settingsProv,
+  ) {
+    return Row(
+      children: [
+        Expanded(
+          child: SizedBox(
+            height: 38,
+            child: TextField(
+              controller: _huntedSearchCtrl,
+              onChanged: (q) => cardsProv.setSearchQuery(q),
+              style: const TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'البحث عن رقم كرت...',
+                hintStyle: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12,
+                ),
+                prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 36,
+                  minHeight: 34,
+                ),
+                suffixIcon: cardsProv.searchQuery.isNotEmpty
+                    ? IconButton(
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.clear_rounded, size: 17),
+                        onPressed: () {
+                          _huntedSearchCtrl.clear();
+                          cardsProv.setSearchQuery('');
+                        },
+                      )
+                    : null,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(
+                    color: Colors.grey.withValues(alpha: 0.3),
+                  ),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(
+                    color: Colors.grey.withValues(alpha: 0.25),
+                  ),
+                ),
+                filled: true,
+                fillColor: Theme.of(context).scaffoldBackgroundColor,
+              ),
+            ),
+          ),
+        ),
+        if (settingsProv.settings.enableExcelImportExport) ...[
+          const SizedBox(width: 4),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            tooltip: 'استيراد كروت من ملف Excel (.xlsx)',
+            icon: const Icon(
+              Icons.file_upload_rounded,
+              color: AppColors.success,
+              size: 21,
+            ),
+            onPressed: () => CardsDialogs.showExcelImportDialog(
+              context,
+              cardsProv,
+              settingsProv,
+            ),
+          ),
+        ],
+        PopupMenuButton<String>(
+          tooltip: 'أدوات القائمة',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+          icon: const Icon(Icons.more_vert_rounded, size: 21),
+          onSelected: (value) async {
+            switch (value) {
+              case 'select_all':
+                cardsProv.selectAll();
+              case 'select_unused':
+                cardsProv.selectUnused();
+              case 'logout_purge':
+                await _handleManualLogoutAndPurge(context);
+              case 'clear_all':
+                CardsDialogs.confirmClearAll(context, cardsProv);
+            }
+          },
+          itemBuilder: (ctx) => [
+            const PopupMenuItem(
+              value: 'select_all',
+              child: Row(
+                children: [
+                  Icon(Icons.select_all, size: 18),
+                  SizedBox(width: 8),
+                  Text(
+                    'تحديد الكل (المعروض حالياً)',
+                    style: TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+            const PopupMenuItem(
+              value: 'select_unused',
+              child: Row(
+                children: [
+                  Icon(Icons.filter_alt_outlined, size: 18),
+                  SizedBox(width: 8),
+                  Text(
+                    'تحديد الكروت غير المستخدمة',
+                    style: TextStyle(fontFamily: 'Cairo', fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+            const PopupMenuDivider(),
+            PopupMenuItem(
+              value: 'logout_purge',
+              enabled: !cardsProv.isLoggingOut,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.logout_rounded,
+                    size: 18,
+                    color: AppColors.danger,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    cardsProv.isLoggingOut
+                        ? 'جاري تسجيل الخروج...'
+                        : 'تسجيل الخروج ومسح الكوكيز والكاش',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12.5,
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const PopupMenuItem(
+              value: 'clear_all',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.delete_sweep,
+                    size: 18,
+                    color: AppColors.danger,
+                  ),
+                  SizedBox(width: 8),
+                  Text(
+                    'مسح كافة الكروت المصطادة',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12.5,
+                      color: AppColors.danger,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFilterChipsRow(BuildContext context, CardsProvider cardsProv) {
+    return SizedBox(
+      height: 32,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          _buildFilterChip(
+            context: context,
+            label: 'الكل',
+            count: cardsProv.totalCount,
+            selected: cardsProv.activeFilter == CardFilterType.all,
+            color: AppColors.primary,
+            onSelected: () => cardsProv.setFilter(CardFilterType.all),
+          ),
+          const SizedBox(width: 6),
+          _buildFilterChip(
+            context: context,
+            label: 'متاح',
+            count: cardsProv.availableCount,
+            selected: cardsProv.activeFilter == CardFilterType.available,
+            color: AppColors.success,
+            onSelected: () => cardsProv.setFilter(CardFilterType.available),
+          ),
+          const SizedBox(width: 6),
+          _buildFilterChip(
+            context: context,
+            label: 'غير متاح',
+            count: cardsProv.unavailableCount,
+            selected: cardsProv.activeFilter == CardFilterType.unavailable,
+            color: AppColors.danger,
+            onSelected: () => cardsProv.setFilter(CardFilterType.unavailable),
+          ),
+          const SizedBox(width: 6),
+          _buildFilterChip(
+            context: context,
+            label: 'غير مفحوص',
+            count: cardsProv.uncheckedCount,
+            selected: cardsProv.activeFilter == CardFilterType.unchecked,
+            color: Colors.blueGrey,
+            onSelected: () => cardsProv.setFilter(CardFilterType.unchecked),
+          ),
+          const SizedBox(width: 6),
+          _buildFilterChip(
+            context: context,
+            label: 'غير مستخدم',
+            count: cardsProv.unusedCount,
+            selected: cardsProv.activeFilter == CardFilterType.unused,
+            color: AppColors.accent,
+            onSelected: () => cardsProv.setFilter(CardFilterType.unused),
+          ),
+          const SizedBox(width: 6),
+          _buildFilterChip(
+            context: context,
+            label: 'مستخدم',
+            count: cardsProv.usedCount,
+            selected: cardsProv.activeFilter == CardFilterType.used,
+            color: AppColors.purple,
+            onSelected: () => cardsProv.setFilter(CardFilterType.used),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBatchProgressBanner(CardsProvider cardsProv, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: isDark
+            ? AppColors.primary.withValues(alpha: 0.16)
+            : AppColors.primaryLight,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  cardsProv.batchCheckStatus,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton.icon(
+                onPressed: () => cardsProv.stopBatchAvailabilityCheck(),
+                icon: const Icon(
+                  Icons.stop_circle_outlined,
+                  size: 16,
+                  color: AppColors.danger,
+                ),
+                label: Text(
+                  cardsProv.isStoppingBatch ? 'فرض الإيقاف' : 'إيقاف',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.danger,
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(value: cardsProv.batchProgress),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// بطاقة الكرت بتصميم عصري أنيق وإبراز واضح للكرت المتصل حالياً ("متصل الآن ●")
+  Widget _buildModernCardItem(
+    BuildContext context,
+    CardModel card,
+    CardsProvider cardsProv,
+    SettingsProvider settingsProv,
+    bool isDark,
+    bool isSelectionMode,
+    bool enableWifiName,
+  ) {
+    final isSelected = cardsProv.selectedIds.contains(card.id);
+    final checkState = cardsProv.getCardCheckState(card.id);
+    final isCurrentlyChecking =
+        checkState == CardAvailabilityCheckState.checking;
+    final isConnected = card.isCurrentlyConnected;
+    final itemKey = card.id != null
+        ? _cardItemKeys.putIfAbsent(card.id!, () => GlobalKey())
+        : null;
+
+    final Color accentBarColor = isConnected
+        ? AppColors.success
+        : (isCurrentlyChecking
+            ? AppColors.primary
+            : (card.isUsed ? Colors.grey.shade400 : AppColors.accent));
+
+    final Color borderColor = isConnected
+        ? AppColors.success
+        : (isCurrentlyChecking || isSelected
+            ? AppColors.primary
+            : (isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.grey.withValues(alpha: 0.18)));
+
+    final double borderWidth = isConnected
+        ? 2.2
+        : (isCurrentlyChecking ? 2.0 : (isSelected ? 1.6 : 1.0));
+
+    return AnimatedContainer(
+      key: itemKey,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: isConnected
+            ? LinearGradient(
+                begin: AlignmentDirectional.topStart,
+                end: AlignmentDirectional.bottomEnd,
+                colors: isDark
+                    ? [
+                        AppColors.success.withValues(alpha: 0.22),
+                        Theme.of(context).cardColor,
+                      ]
+                    : [
+                        AppColors.success.withValues(alpha: 0.11),
+                        Colors.white,
+                      ],
+              )
+            : null,
+        color: isConnected
+            ? null
+            : (isCurrentlyChecking
+                ? (isDark
+                    ? AppColors.primary.withValues(alpha: 0.16)
+                    : AppColors.primary.withValues(alpha: 0.05))
+                : Theme.of(context).cardColor),
+        border: Border.all(color: borderColor, width: borderWidth),
+        boxShadow: isConnected
+            ? [
+                BoxShadow(
+                  color: AppColors.success.withValues(alpha: isDark ? 0.3 : 0.22),
+                  blurRadius: 14,
+                  spreadRadius: 1,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.045),
+                  blurRadius: isCurrentlyChecking ? 10 : 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            if (isSelectionMode && card.id != null) {
+              cardsProv.toggleSelectCard(card.id!);
+            } else {
+              CardsDialogs.showCardOptionsSheet(
+                context,
+                card,
+                cardsProv,
+                settingsProv,
+              );
+            }
+          },
+          onLongPress: () {
+            if (card.id != null) {
+              cardsProv.toggleSelectCard(card.id!);
+            }
+          },
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // شريط تمييز جانبي أنيق يوضح حالة الكرت بنظرة سريعة
+                Container(
+                  width: isConnected ? 5.5 : 4.0,
+                  decoration: BoxDecoration(
+                    color: accentBarColor,
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // الصف العلوي: رقم الكرت + شارات الحالة
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  if (isSelectionMode)
+                                    Padding(
+                                      padding: const EdgeInsetsDirectional.only(
+                                        end: 4,
+                                      ),
+                                      child: Checkbox(
+                                        visualDensity: VisualDensity.compact,
+                                        materialTapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                        value: isSelected,
+                                        onChanged: (_) {
+                                          if (card.id != null) {
+                                            cardsProv.toggleSelectCard(
+                                              card.id!,
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  if (isConnected)
+                                    const Padding(
+                                      padding: EdgeInsetsDirectional.only(
+                                        end: 7,
+                                      ),
+                                      child: _PulsingLiveDot(
+                                        color: AppColors.success,
+                                        size: 11,
+                                      ),
+                                    )
+                                  else
+                                    Padding(
+                                      padding: const EdgeInsetsDirectional.only(
+                                        end: 6,
+                                      ),
+                                      child: Icon(
+                                        card.isUsed
+                                            ? Icons.check_circle_rounded
+                                            : Icons.radio_button_unchecked,
+                                        color: card.isUsed
+                                            ? Colors.grey.shade500
+                                            : AppColors.success,
+                                        size: 18,
+                                      ),
+                                    ),
+                                  Flexible(
+                                    child: Text(
+                                      card.cardNumber,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'Consolas',
+                                        fontSize: isConnected ? 18 : 16.5,
+                                        fontWeight: FontWeight.bold,
+                                        letterSpacing: 0.4,
+                                        color: isConnected
+                                            ? AppColors.success
+                                            : (card.isUsed
+                                                ? Colors.grey
+                                                : AppColors.primary),
+                                        decoration: (card.isUsed &&
+                                                !isConnected)
+                                            ? TextDecoration.lineThrough
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Wrap(
+                              spacing: 4,
+                              runSpacing: 4,
+                              children: [
+                                _buildAvailabilityBadge(
+                                  context,
+                                  card.isAvailable,
+                                  checkState: checkState,
+                                ),
+                                _buildUsageOrActiveBadge(
+                                  context,
+                                  card,
+                                  isDark,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+
+                        // سطر اسم الشبكة الكامل بدون قص (يظهر فقط عند تفعيل خيار اسم الشبكة في الإعدادات)
+                        if (enableWifiName && card.wifiName.isNotEmpty) ...[
+                          const SizedBox(height: 7),
+                          _buildWifiBadge(
+                            context,
+                            card.wifiName,
+                            cardsProv.currentWifiSsid,
+                          ),
+                        ],
+
+                        // شريط الملاحظات التلقائية (الوقت والتحميل المتبقي / حالة الاتصال)
+                        if (card.autoNotes.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isConnected
+                                  ? AppColors.success
+                                      .withValues(alpha: isDark ? 0.16 : 0.1)
+                                  : (isDark
+                                      ? AppColors.primary
+                                          .withValues(alpha: 0.15)
+                                      : Colors.blueGrey
+                                          .withValues(alpha: 0.07)),
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: (isConnected
+                                        ? AppColors.success
+                                        : AppColors.primary)
+                                    .withValues(alpha: 0.22),
+                                width: 0.7,
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Icon(
+                                    isConnected
+                                        ? Icons.bolt_rounded
+                                        : Icons.info_outline_rounded,
+                                    size: 14,
+                                    color: isConnected
+                                        ? AppColors.success
+                                        : AppColors.accent,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    card.autoNotes,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: isDark
+                                          ? Colors.grey.shade200
+                                          : Colors.blueGrey.shade800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        // شريط ملاحظات المستخدم (مستقل تماماً)
+                        if (settingsProv.settings.enableCardNotes &&
+                            card.notes.isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppColors.accent.withValues(alpha: 0.14)
+                                  : AppColors.primaryLight
+                                      .withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 2),
+                                  child: Icon(
+                                    Icons.sticky_note_2_outlined,
+                                    size: 14,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    card.notes,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11.5,
+                                      color: isDark
+                                          ? Colors.grey.shade200
+                                          : Colors.black87,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        const SizedBox(height: 7),
+                        Divider(
+                          height: 1,
+                          color: Colors.grey.withValues(alpha: 0.16),
+                        ),
+                        const SizedBox(height: 4),
+
+                        // الصف السفلي المدمج: التاريخ + أزرار الإجراءات السريعة
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.schedule_rounded,
+                                    size: 12.5,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      card.foundAt,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 10.5,
+                                        color: Colors.grey.shade500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildMiniActionIcon(
+                                  tooltip: 'تبديل حالة الاستخدام',
+                                  icon: card.isUsed
+                                      ? Icons.undo_rounded
+                                      : Icons.check_rounded,
+                                  color: AppColors.primary,
+                                  onPressed: () {
+                                    if (card.id != null) {
+                                      cardsProv.toggleUsed(card.id!);
+                                    }
+                                  },
+                                ),
+                                _buildMiniActionIcon(
+                                  tooltip: 'نسخ الرقم',
+                                  icon: Icons.copy_rounded,
+                                  color: AppColors.accent,
+                                  onPressed: () {
+                                    cardsProv.copyCardNumber(card.cardNumber);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'تم نسخ الرقم: ${card.cardNumber}',
+                                          style: const TextStyle(
+                                            fontFamily: 'Cairo',
+                                          ),
+                                        ),
+                                        duration: const Duration(seconds: 1),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                _buildMiniActionIcon(
+                                  tooltip: 'حذف',
+                                  icon: Icons.delete_outline_rounded,
+                                  color: AppColors.danger,
+                                  onPressed: () {
+                                    if (card.id != null) {
+                                      CardsDialogs.confirmDeleteCard(
+                                        context,
+                                        cardsProv,
+                                        card.id!,
+                                        card.cardNumber,
+                                      );
+                                    }
+                                  },
+                                ),
+                                _buildMiniActionIcon(
+                                  tooltip: 'المزيد من الإجراءات',
+                                  icon: Icons.more_vert_rounded,
+                                  color: AppColors.primary,
+                                  onPressed: () {
+                                    CardsDialogs.showCardOptionsSheet(
+                                      context,
+                                      card,
+                                      cardsProv,
+                                      settingsProv,
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMiniActionIcon({
+    required String tooltip,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onPressed,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.all(5),
+      constraints: const BoxConstraints(minWidth: 32, minHeight: 30),
+      icon: Icon(icon, size: 17.5, color: color),
+      onPressed: onPressed,
+    );
+  }
+
+  Widget _buildUsageOrActiveBadge(
+    BuildContext context,
+    CardModel card,
+    bool isDark,
+  ) {
+    if (card.isCurrentlyConnected) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF00C853), Color(0xFF009624)],
+          ),
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.success.withValues(alpha: 0.35),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _PulsingLiveDot(color: Colors.white, size: 7),
+            SizedBox(width: 5),
+            Text(
+              'متصل الآن',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 10.5,
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: card.isUsed
+            ? (isDark ? Colors.white.withValues(alpha: 0.08) : Colors.grey.shade200)
+            : (isDark
+                ? AppColors.success.withValues(alpha: 0.16)
+                : AppColors.successLight),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        card.isUsed ? '✅ مستخدم' : '⭕ غير مستخدم',
+        style: TextStyle(
+          fontFamily: 'Cairo',
+          fontSize: 10.5,
+          fontWeight: FontWeight.bold,
+          color: card.isUsed
+              ? (isDark ? Colors.grey.shade300 : Colors.grey.shade700)
+              : AppColors.success,
+        ),
+      ),
     );
   }
 
@@ -956,6 +1208,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
     SettingsProvider settingsProv,
     bool isDark,
   ) {
+    final enableWifiName = settingsProv.settings.enableCardWifiName;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
@@ -1053,7 +1306,10 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                             return;
                           }
                           final logsProv = context.read<LogsProvider>();
-                          final selected = cardsProv.cards
+                          final selected = cardsProv
+                              .getFilteredCards(
+                                enableCardWifiName: enableWifiName,
+                              )
                               .where(
                                 (c) => cardsProv.selectedIds.contains(c.id),
                               )
@@ -1075,29 +1331,31 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                         },
                 ),
                 const SizedBox(width: 6),
-                ActionChip(
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  avatar: const Icon(
-                    Icons.wifi_rounded,
-                    size: 16,
-                    color: AppColors.primary,
-                  ),
-                  label: const Text(
-                    'تغيير الشبكة',
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
+                if (enableWifiName) ...[
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    avatar: const Icon(
+                      Icons.wifi_rounded,
+                      size: 16,
                       color: AppColors.primary,
                     ),
+                    label: const Text(
+                      'تغيير الشبكة',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                    onPressed: () => CardsDialogs.showAssignWifiNetworkDialog(
+                      context,
+                      cardsProv,
+                    ),
                   ),
-                  onPressed: () => CardsDialogs.showAssignWifiNetworkDialog(
-                    context,
-                    cardsProv,
-                  ),
-                ),
-                const SizedBox(width: 6),
+                  const SizedBox(width: 6),
+                ],
                 if (settingsProv.settings.enableExcelImportExport) ...[
                   ActionChip(
                     visualDensity: VisualDensity.compact,
@@ -1213,7 +1471,9 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                     'مشاركة',
                     style: TextStyle(fontFamily: 'Cairo', fontSize: 11),
                   ),
-                  onPressed: () => cardsProv.shareFormattedCards(),
+                  onPressed: () => cardsProv.shareFormattedCards(
+                    includeWifiName: enableWifiName,
+                  ),
                 ),
                 const SizedBox(width: 6),
                 ActionChip(
@@ -1301,229 +1561,245 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
       barColor = AppColors.warning;
     }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.04)
-            : barColor.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: barColor.withValues(alpha: 0.3),
-          width: 0.9,
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(barIcon, size: 16, color: barColor),
-          const SizedBox(width: 6),
-          Expanded(
-            child: InkWell(
-              onTap: () => cardsProv.refreshCurrentWifiSsid(),
-              child: Text(
-                barText,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: barColor,
-                ),
-              ),
-            ),
+    return SizedBox(
+      height: 32,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.04)
+              : barColor.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: barColor.withValues(alpha: 0.3),
+            width: 0.9,
           ),
-          if (wifiInfo.needsLocationPermission) ...[
-            const SizedBox(width: 4),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () async {
-                await NativeBridge.requestAppPermissions();
-                await Future.delayed(const Duration(milliseconds: 500));
-                await cardsProv.refreshCurrentWifiSsid();
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.warning,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Text(
-                  'منح الإذن',
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-          ] else if (wifiInfo.needsLocationEnabled) ...[
-            const SizedBox(width: 4),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () async {
-                await NativeBridge.openLocationSettings();
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.warning,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Text(
-                  'تفعيل GPS',
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-          ],
-          if (hasCurrentWifi) ...[
-            const SizedBox(width: 4),
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => cardsProv.toggleOnlyCurrentWifi(),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: cardsProv.onlyCurrentWifi
-                      ? AppColors.primary
-                      : AppColors.primary.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
+        ),
+        child: Row(
+          children: [
+            Icon(barIcon, size: 15, color: barColor),
+            const SizedBox(width: 6),
+            Expanded(
+              child: InkWell(
+                onTap: () => cardsProv.refreshCurrentWifiSsid(),
                 child: Text(
-                  'الحالية فقط ($currentCount)',
+                  barText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontFamily: 'Cairo',
-                    fontSize: 10,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.bold,
-                    color: cardsProv.onlyCurrentWifi
-                        ? Colors.white
-                        : AppColors.primary,
+                    color: barColor,
                   ),
                 ),
               ),
             ),
-          ],
-          if (distinctWifis.isNotEmpty) ...[
-            const SizedBox(width: 4),
-            PopupMenuButton<String>(
-              tooltip: 'فلترة حسب اسم الشبكة',
-              padding: EdgeInsets.zero,
-              icon: Icon(
-                Icons.filter_list_rounded,
-                size: 18,
-                color: cardsProv.selectedWifiFilter != null
-                    ? AppColors.primary
-                    : Colors.grey,
-              ),
-              onSelected: (val) {
-                cardsProv.setWifiFilter(val == '__ALL__' ? null : val);
-              },
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: '__ALL__',
-                  child: Row(
-                    children: [
-                      Icon(
-                        cardsProv.selectedWifiFilter == null &&
-                                !cardsProv.onlyCurrentWifi
-                            ? Icons.check
-                            : Icons.wifi,
-                        size: 16,
-                      ),
-                      const SizedBox(width: 8),
-                      const Text(
-                        'جميع الشبكات',
-                        style: TextStyle(fontFamily: 'Cairo', fontSize: 12),
-                      ),
-                    ],
+            if (wifiInfo.needsLocationPermission) ...[
+              const SizedBox(width: 4),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () async {
+                  await NativeBridge.requestAppPermissions();
+                  await Future.delayed(const Duration(milliseconds: 500));
+                  await cardsProv.refreshCurrentWifiSsid();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.warning,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'منح الإذن',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
-                const PopupMenuDivider(),
-                for (final w in distinctWifis)
+              ),
+            ] else if (wifiInfo.needsLocationEnabled) ...[
+              const SizedBox(width: 4),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () async {
+                  await NativeBridge.openLocationSettings();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.warning,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'تفعيل GPS',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            if (hasCurrentWifi) ...[
+              const SizedBox(width: 4),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => cardsProv.toggleOnlyCurrentWifi(),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cardsProv.onlyCurrentWifi
+                        ? AppColors.primary
+                        : AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'الحالية فقط ($currentCount)',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: cardsProv.onlyCurrentWifi
+                          ? Colors.white
+                          : AppColors.primary,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            if (distinctWifis.isNotEmpty) ...[
+              const SizedBox(width: 2),
+              PopupMenuButton<String>(
+                tooltip: 'فلترة حسب اسم الشبكة',
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  Icons.filter_list_rounded,
+                  size: 17,
+                  color: cardsProv.selectedWifiFilter != null
+                      ? AppColors.primary
+                      : Colors.grey,
+                ),
+                onSelected: (val) {
+                  cardsProv.setWifiFilter(val == '__ALL__' ? null : val);
+                },
+                itemBuilder: (_) => [
                   PopupMenuItem(
-                    value: w,
+                    value: '__ALL__',
                     child: Row(
                       children: [
                         Icon(
-                          cardsProv.selectedWifiFilter == w
+                          cardsProv.selectedWifiFilter == null &&
+                                  !cardsProv.onlyCurrentWifi
                               ? Icons.check
-                              : Icons.wifi_rounded,
+                              : Icons.wifi,
                           size: 16,
-                          color: hasCurrentWifi &&
-                                  w.toLowerCase() == currentWifi.toLowerCase()
-                              ? AppColors.success
-                              : AppColors.primary,
                         ),
                         const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            w,
-                            style: const TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 12,
-                            ),
-                          ),
+                        const Text(
+                          'جميع الشبكات',
+                          style: TextStyle(fontFamily: 'Cairo', fontSize: 12),
                         ),
                       ],
                     ),
                   ),
-              ],
-            ),
-          ],
-          if (hasCurrentWifi && currentCount > 0 && !cardsProv.isCheckingBatch)
-            IconButton(
-              tooltip: 'فحص توافر كروت الشبكة الحالية فقط',
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              icon: const Icon(
-                Icons.wifi_tethering,
-                size: 17,
-                color: AppColors.primary,
-              ),
-              onPressed: () async {
-                final engineProv = context.read<EngineProvider>();
-                if (engineProv.isRunning) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        '⚠️ يرجى إيقاف المحرك أولاً قبل تشغيل فحص توافر الكروت',
-                        style: TextStyle(fontFamily: 'Cairo'),
+                  const PopupMenuDivider(),
+                  for (final w in distinctWifis)
+                    PopupMenuItem(
+                      value: w,
+                      child: Row(
+                        children: [
+                          Icon(
+                            cardsProv.selectedWifiFilter == w
+                                ? Icons.check
+                                : Icons.wifi_rounded,
+                            size: 16,
+                            color: hasCurrentWifi &&
+                                    w.toLowerCase() ==
+                                        currentWifi.toLowerCase()
+                                ? AppColors.success
+                                : AppColors.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              w,
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      backgroundColor: AppColors.warning,
                     ),
+                ],
+              ),
+            ],
+            if (hasCurrentWifi &&
+                currentCount > 0 &&
+                !cardsProv.isCheckingBatch)
+              IconButton(
+                tooltip: 'فحص توافر كروت الشبكة الحالية فقط',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                icon: const Icon(
+                  Icons.wifi_tethering,
+                  size: 16,
+                  color: AppColors.primary,
+                ),
+                onPressed: () async {
+                  final engineProv = context.read<EngineProvider>();
+                  if (engineProv.isRunning) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          '⚠️ يرجى إيقاف المحرك أولاً قبل تشغيل فحص توافر الكروت',
+                          style: TextStyle(fontFamily: 'Cairo'),
+                        ),
+                        backgroundColor: AppColors.warning,
+                      ),
+                    );
+                    return;
+                  }
+                  final logsProv = context.read<LogsProvider>();
+                  final curLower = currentWifi.toLowerCase();
+                  final matching = cardsProv
+                      .getFilteredCards(enableCardWifiName: true)
+                      .where((c) => c.wifiName.trim().toLowerCase() == curLower)
+                      .toList();
+                  if (matching.isEmpty) return;
+                  final summary = await cardsProv.checkBatchAvailability(
+                    matching,
+                    settingsProv.settings,
+                    onLog: (m) => logsProv.addLog(m),
                   );
-                  return;
-                }
-                final logsProv = context.read<LogsProvider>();
-                final curLower = currentWifi.toLowerCase();
-                final matching = cardsProv.cards
-                    .where((c) => c.wifiName.trim().toLowerCase() == curLower)
-                    .toList();
-                if (matching.isEmpty) return;
-                final summary = await cardsProv.checkBatchAvailability(
-                  matching,
-                  settingsProv.settings,
-                  onLog: (m) => logsProv.addLog(m),
-                );
-                if (!context.mounted || summary.items.isEmpty) return;
-                await CardsDialogs.showAvailabilitySummaryDialog(
-                  context,
-                  summary,
-                  cardsProv,
-                  settingsProv,
-                );
-              },
-            ),
-        ],
+                  if (!context.mounted || summary.items.isEmpty) return;
+                  await CardsDialogs.showAvailabilitySummaryDialog(
+                    context,
+                    summary,
+                    cardsProv,
+                    settingsProv,
+                  );
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -1596,8 +1872,8 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
             : AppColors.primaryLight;
         fg = AppColors.primary;
         leading = const SizedBox(
-          width: 12,
-          height: 12,
+          width: 11,
+          height: 11,
           child: CircularProgressIndicator(
             strokeWidth: 2,
             color: AppColors.primary,
@@ -1611,7 +1887,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
         fg = AppColors.warning;
         leading = const Icon(
           Icons.schedule_rounded,
-          size: 14,
+          size: 13,
           color: AppColors.warning,
         );
         label = 'في الانتظار';
@@ -1622,7 +1898,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
         fg = AppColors.success;
         leading = const Icon(
           Icons.check_circle_rounded,
-          size: 14,
+          size: 13,
           color: AppColors.success,
         );
         label = 'متاح';
@@ -1633,7 +1909,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
         fg = AppColors.danger;
         leading = const Icon(
           Icons.cancel_rounded,
-          size: 14,
+          size: 13,
           color: AppColors.danger,
         );
         label = 'غير متاح';
@@ -1645,7 +1921,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
           fg = AppColors.success;
           leading = const Icon(
             Icons.check_circle_rounded,
-            size: 14,
+            size: 13,
             color: AppColors.success,
           );
           label = 'متاح';
@@ -1656,7 +1932,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
           fg = AppColors.danger;
           leading = const Icon(
             Icons.cancel_rounded,
-            size: 14,
+            size: 13,
             color: AppColors.danger,
           );
           label = 'غير متاح';
@@ -1667,7 +1943,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
           fg = isDark ? Colors.blueGrey.shade200 : Colors.blueGrey.shade700;
           leading = Icon(
             Icons.help_outline_rounded,
-            size: 14,
+            size: 13,
             color: fg,
           );
           label = 'غير مفحوص';
@@ -1675,7 +1951,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(12),
@@ -1689,12 +1965,110 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
             label,
             style: TextStyle(
               fontFamily: 'Cairo',
-              fontSize: 11,
+              fontSize: 10.5,
               fontWeight: FontWeight.bold,
               color: fg,
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Delegate للهيدر العائم القابل للاختفاء بسلاسة عند التمرير للأسفل والعودة فور التمرير للأعلى
+class _FloatingCardsHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final double height;
+  final Widget child;
+
+  const _FloatingCardsHeaderDelegate({
+    required this.height,
+    required this.child,
+  });
+
+  @override
+  double get minExtent => height;
+
+  @override
+  double get maxExtent => height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return SizedBox.expand(child: child);
+  }
+
+  @override
+  bool shouldRebuild(covariant _FloatingCardsHeaderDelegate oldDelegate) {
+    return oldDelegate.height != height || oldDelegate.child != child;
+  }
+}
+
+/// نقطة خضراء نابضة (Live Beacon) لإبراز الكرت المتصل حالياً بشكل أنيق وملفت
+class _PulsingLiveDot extends StatefulWidget {
+  final Color color;
+  final double size;
+
+  const _PulsingLiveDot({required this.color, this.size = 10});
+
+  @override
+  State<_PulsingLiveDot> createState() => _PulsingLiveDotState();
+}
+
+class _PulsingLiveDotState extends State<_PulsingLiveDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _scale;
+  late final Animation<double> _opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat(reverse: true);
+    _scale = Tween<double>(begin: 0.78, end: 1.25).animate(
+      CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
+    );
+    _opacity = Tween<double>(begin: 0.55, end: 1.0).animate(
+      CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, _) => Transform.scale(
+        scale: _scale.value,
+        child: Opacity(
+          opacity: _opacity.value,
+          child: Container(
+            width: widget.size,
+            height: widget.size,
+            decoration: BoxDecoration(
+              color: widget.color,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: widget.color.withValues(alpha: 0.55),
+                  blurRadius: 6,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

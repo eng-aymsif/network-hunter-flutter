@@ -163,12 +163,16 @@ class CardsDialogs {
                     ),
                     onTap: () async {
                       Navigator.pop(ctx);
-                      final currentWifi =
-                          (await cardsProv.refreshCurrentWifiSsid()).trim();
+                      final enableWifiName =
+                          settingsProv.settings.enableCardWifiName;
+                      final currentWifi = enableWifiName
+                          ? (await cardsProv.refreshCurrentWifiSsid()).trim()
+                          : '';
                       if (!context.mounted) return;
 
-                      // التحقق من اختلاف شبكة الكرت عن الشبكة المتصل بها الجهاز حالياً
-                      if (card.wifiName.trim().isNotEmpty &&
+                      // التحقق من اختلاف شبكة الكرت عن الشبكة المتصل بها الجهاز حالياً (فقط عند تفعيل ميزة اسم الشبكة)
+                      if (enableWifiName &&
+                          card.wifiName.trim().isNotEmpty &&
                           currentWifi.isNotEmpty &&
                           card.wifiName.trim().toLowerCase() !=
                               currentWifi.toLowerCase()) {
@@ -402,38 +406,46 @@ class CardsDialogs {
                     ),
                     onTap: () {
                       Navigator.pop(ctx);
-                      cardsProv.shareFormattedCards(targetList: [card]);
-                    },
-                  ),
-
-                  // 4.5 تغيير اسم شبكة الواي فاي للكرت
-                  ListTile(
-                    leading: const Icon(
-                      Icons.wifi_rounded,
-                      color: AppColors.primary,
-                    ),
-                    title: const Text(
-                      'تغيير اسم شبكة الواي فاي للكرت',
-                      style: TextStyle(
-                        fontFamily: 'Cairo',
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    subtitle: Text(
-                      card.wifiName.isEmpty
-                          ? 'غير مرتبط بشبكة حالياً — اضغط لتحديد الشبكة'
-                          : 'الشبكة الحالية للكرت: ${card.wifiName}',
-                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
-                    ),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      showAssignWifiNetworkDialog(
-                        context,
-                        cardsProv,
-                        singleCard: card,
+                      cardsProv.shareFormattedCards(
+                        targetList: [card],
+                        includeWifiName:
+                            settingsProv.settings.enableCardWifiName,
                       );
                     },
                   ),
+
+                  // 4.5 تغيير اسم شبكة الواي فاي للكرت (فقط عند تفعيل خيار اسم الشبكة في الإعدادات)
+                  if (settingsProv.settings.enableCardWifiName)
+                    ListTile(
+                      leading: const Icon(
+                        Icons.wifi_rounded,
+                        color: AppColors.primary,
+                      ),
+                      title: const Text(
+                        'تغيير اسم شبكة الواي فاي للكرت',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: Text(
+                        card.wifiName.isEmpty
+                            ? 'غير مرتبط بشبكة حالياً — اضغط لتحديد الشبكة'
+                            : 'الشبكة الحالية للكرت: ${card.wifiName}',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        showAssignWifiNetworkDialog(
+                          context,
+                          cardsProv,
+                          singleCard: card,
+                        );
+                      },
+                    ),
 
                   // 5. ملاحظات الكرت
                   if (settingsProv.settings.enableCardNotes)
@@ -1941,7 +1953,8 @@ class CardsDialogs {
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                      if (summary.currentWifiSsid.isNotEmpty)
+                      if (settingsProv.settings.enableCardWifiName &&
+                          summary.currentWifiSsid.isNotEmpty)
                         Text(
                           'الشبكة الحالية: ${summary.currentWifiSsid}',
                           style: const TextStyle(
@@ -1984,12 +1997,14 @@ class CardsDialogs {
                         AppColors.danger,
                         AvailabilityCheckItemStatus.unavailable,
                       ),
-                      statPill(
-                        'تخطي شبكة',
-                        summary.skippedMismatchItems.length,
-                        AppColors.warning,
-                        AvailabilityCheckItemStatus.skippedNetworkMismatch,
-                      ),
+                      if (settingsProv.settings.enableCardWifiName ||
+                          summary.skippedMismatchItems.isNotEmpty)
+                        statPill(
+                          'تخطي شبكة',
+                          summary.skippedMismatchItems.length,
+                          AppColors.warning,
+                          AvailabilityCheckItemStatus.skippedNetworkMismatch,
+                        ),
                       if (summary.notCheckedItems.isNotEmpty)
                         statPill(
                           'لم يُفحص',
@@ -2075,7 +2090,8 @@ class CardsDialogs {
                                       ),
                                     ],
                                   ),
-                                  if (item.cardWifiName.isNotEmpty)
+                                  if (settingsProv.settings.enableCardWifiName &&
+                                      item.cardWifiName.isNotEmpty)
                                     Text(
                                       'الشبكة: ${item.cardWifiName}',
                                       style: const TextStyle(

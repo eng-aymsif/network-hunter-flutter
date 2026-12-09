@@ -355,7 +355,7 @@ class AutoLoginQueueView extends StatelessWidget {
                             children: [
                               Text(
                                 'تاريخ الاصطياد: ${card.foundAt}'
-                                '${card.wifiName.isNotEmpty ? ' • 📶 ${card.wifiName}' : ''}',
+                                '${settingsProv.settings.enableCardWifiName && card.wifiName.isNotEmpty ? ' • 📶 ${card.wifiName}' : ''}',
                                 style: const TextStyle(
                                   fontFamily: 'Cairo',
                                   fontSize: 11,
