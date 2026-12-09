@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v6.0.0] - 2026-12-10
+
+### Added
+- **Master Toggle for Card Wi-Fi Features (`enableCardWifiName`)**: Added `enableCardWifiName` (default `false`) to `SettingsModel`, `SettingsTab`, and `SettingsExcelCodec` to cleanly enable or disable all Wi-Fi card binding UI, filters, and mismatch checks on demand.
+- **Active Connected Card State (`متصل الآن ●`) with Auto-Pinning & Transition**: Added `isCurrentlyConnected` (`@HiveField(10)`) to `CardModel` and atomic `HiveHelper.setActiveConnectedCard(int? cardId)`. Connecting with a card highlights it with a pulsing live beacon, glowing emerald border, and gradient surface pinned at the top of the list, automatically transitioning any previously connected card (or on logout) to normal "Used" (`مستخدم`) status.
+- **Modern Collapsible Sliver Header & Premium Card UI/UX**: Refactored `HuntedCardsView` to `CustomScrollView` with a floating collapsible `SliverPersistentHeader` (hides smoothly when scrolling down, reappears immediately on scroll up) so the cards list enjoys maximum viewport height, paired with a redesigned 16px rounded card layout with colored status accent bars and smooth `AnimatedContainer` transitions.
+- **Expanded Unit Test Coverage**: Added unit tests for `enableCardWifiName` default/serialization and `setActiveConnectedCard` pinning/switching/logout transitions (49 passing tests).
+
+### Changed
+- Bumped application version to `6.0.0+8` in `pubspec.yaml` and created the `version-6` release line branch.
+
+---
+
 ## [v5.0.0] - 2026-12-09
 
 ### Fixed
@@ -109,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Background Service & Android 14 Support**: Foreground service, WakeLocks, brand shield notification icons across densities, Wi-Fi `NetworkCallback`, and battery optimization flow.
 - **Modern UI & Cards Management**: Animated bottom navigation dock, Cairo font theme, TabBar for hunted & tested cards with `PaginatedDataTable`, Excel export (`status_logs_v2.xlsx`), formatted text sharing, and Developer Info tab.
 
+[v6.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v5.0.0...v6.0.0
 [v5.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v4.0.0...v5.0.0
 [v4.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v3.0.0...v4.0.0
 [v3.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v2.1.0...v3.0.0

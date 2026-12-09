@@ -49,6 +49,7 @@
 | `version-3` | v3.x release line (Full Hive JSON Backup/Restore + Connection Speed + Excel Templates + Modular UI) / خط إصدارات الجيل الثالث |
 | `version-4` | v4.x release line (3-State Availability + Separated Auto-Notes + Fast Logout + Wi-Fi Card Binding + Real 3-Way Login Verification) / خط إصدارات الجيل الرابع |
 | `version-5` | v5.x release line (Android 12+ Unredacted Wi-Fi SSID `FLAG_INCLUDE_LOCATION_INFO` + GPS/Permission Diagnostics + Signal-Sorted Nearby Wi-Fi Discovery) / خط إصدارات الجيل الخامس |
+| `version-6` | v6.x release line (Configurable Wi-Fi Card Binding Toggle + Active Connected Card State with Pulsing Highlight & Auto-Pinning + Collapsible Sliver Header & Premium Card UI) / خط إصدارات الجيل السادس |
 
 ---
 
