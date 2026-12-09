@@ -4,6 +4,8 @@ part 'card_model.g.dart';
 
 @HiveType(typeId: 0)
 class CardModel {
+  static const Object _unset = Object();
+
   @HiveField(0)
   final int? id;
 
@@ -26,7 +28,13 @@ class CardModel {
   final int priorityOrder;
 
   @HiveField(7)
-  final bool isAvailable;
+  final bool? isAvailable;
+
+  @HiveField(8)
+  final String autoNotes;
+
+  @HiveField(9)
+  final String wifiName;
 
   CardModel({
     this.id,
@@ -36,7 +44,9 @@ class CardModel {
     this.isUsed = false,
     this.notes = '',
     this.priorityOrder = 0,
-    this.isAvailable = true,
+    this.isAvailable,
+    this.autoNotes = '',
+    this.wifiName = '',
   });
 
   CardModel copyWith({
@@ -47,7 +57,9 @@ class CardModel {
     bool? isUsed,
     String? notes,
     int? priorityOrder,
-    bool? isAvailable,
+    Object? isAvailable = _unset,
+    String? autoNotes,
+    String? wifiName,
   }) {
     return CardModel(
       id: id ?? this.id,
@@ -57,7 +69,11 @@ class CardModel {
       isUsed: isUsed ?? this.isUsed,
       notes: notes ?? this.notes,
       priorityOrder: priorityOrder ?? this.priorityOrder,
-      isAvailable: isAvailable ?? this.isAvailable,
+      isAvailable: identical(isAvailable, _unset)
+          ? this.isAvailable
+          : isAvailable as bool?,
+      autoNotes: autoNotes ?? this.autoNotes,
+      wifiName: wifiName ?? this.wifiName,
     );
   }
 
@@ -70,11 +86,21 @@ class CardModel {
       'is_used': isUsed ? 1 : 0,
       'notes': notes,
       'priority_order': priorityOrder,
-      'is_available': isAvailable ? 1 : 0,
+      'is_available': isAvailable == null ? null : (isAvailable! ? 1 : 0),
+      'auto_notes': autoNotes,
+      'wifi_name': wifiName,
     };
   }
 
   factory CardModel.fromMap(Map<String, dynamic> map) {
+    final rawAvailable = map['is_available'];
+    bool? parsedAvailable;
+    if (rawAvailable is bool) {
+      parsedAvailable = rawAvailable;
+    } else if (rawAvailable is num) {
+      parsedAvailable = rawAvailable == 1;
+    }
+
     return CardModel(
       id: map['id'] as int?,
       cardNumber: map['card_number'] as String? ?? '',
@@ -83,9 +109,9 @@ class CardModel {
       isUsed: (map['is_used'] as int? ?? 0) == 1,
       notes: map['notes'] as String? ?? '',
       priorityOrder: (map['priority_order'] as num?)?.toInt() ?? 0,
-      isAvailable: map['is_available'] == null
-          ? true
-          : (map['is_available'] as int) == 1,
+      isAvailable: parsedAvailable,
+      autoNotes: map['auto_notes'] as String? ?? '',
+      wifiName: map['wifi_name'] as String? ?? '',
     );
   }
 }

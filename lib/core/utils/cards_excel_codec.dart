@@ -36,9 +36,10 @@ class CardsExcelCodec {
     'الوقت (Time)',
     'مستخدم',
     'حالة التوافر',
+    'اسم الشبكة (Wi-Fi)',
   ];
 
-  static const List<double> colWidths = [20.0, 30.0, 15.0, 13.0, 13.0, 15.0];
+  static const List<double> colWidths = [20.0, 30.0, 15.0, 13.0, 13.0, 15.0, 22.0];
 
   /// توليد ملف قالب Excel (.xlsx) للاستيراد بنفس ترتيب الأعمدة الستة
   /// مع خيار إضافة صف بيانات تجريبي (Example) لتوضيح الصيغة للمستخدم.
@@ -104,6 +105,9 @@ class CardsExcelCodec {
         ..cellStyle = exampleStyle;
       sheet.cell(CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: 1))
         ..value = TextCellValue('متاح')
+        ..cellStyle = exampleStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: 1))
+        ..value = TextCellValue('My_WiFi_Network')
         ..cellStyle = exampleStyle;
     }
 
@@ -189,10 +193,20 @@ class CardsExcelCodec {
         ..cellStyle = dataStyle;
 
       // عمود 5: حالة التوافر
+      final availLabel = c.isAvailable == null
+          ? 'غير مفحوص'
+          : (c.isAvailable! ? 'متاح' : 'غير متاح');
       sheet.cell(
         CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex),
       )
-        ..value = TextCellValue(c.isAvailable ? 'متاح' : 'غير متاح')
+        ..value = TextCellValue(availLabel)
+        ..cellStyle = dataStyle;
+
+      // عمود 6: اسم الشبكة (Wi-Fi)
+      sheet.cell(
+        CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: rowIndex),
+      )
+        ..value = TextCellValue(c.wifiName)
         ..cellStyle = dataStyle;
     }
 
@@ -262,6 +276,7 @@ class CardsExcelCodec {
         final col3 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 3));
         final col4 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 4));
         final col5 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 5));
+        final col6 = ExcelCellUtils.cellToString(ExcelCellUtils.getCell(row, 6));
 
         // تجاهل الصفوف الفارغة تماماً
         if (col0.isEmpty &&
@@ -269,7 +284,8 @@ class CardsExcelCodec {
             col2.isEmpty &&
             col3.isEmpty &&
             col4.isEmpty &&
-            col5.isEmpty) {
+            col5.isEmpty &&
+            col6.isEmpty) {
           continue;
         }
 
@@ -298,6 +314,7 @@ class CardsExcelCodec {
             foundAt: foundAt,
             isUsed: isUsed,
             isAvailable: isAvailable,
+            wifiName: col6.trim(),
           ),
         );
       }
@@ -362,9 +379,16 @@ class CardsExcelCodec {
         s == 'used';
   }
 
-  static bool _parseAvailable(String raw) {
+  static bool? _parseAvailable(String raw) {
     final s = raw.trim().toLowerCase();
-    if (s.isEmpty) return true;
+    if (s.isEmpty ||
+        s == 'unchecked' ||
+        s == 'unknown' ||
+        s == '-' ||
+        s.contains('غير مفحوص') ||
+        s.contains('لم يفحص')) {
+      return null;
+    }
     if (s == '0' ||
         s == 'false' ||
         s == 'no' ||

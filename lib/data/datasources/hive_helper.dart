@@ -94,6 +94,7 @@ class HiveHelper implements HunterDatabase {
     String cardNumber,
     String loginUrl, {
     String notes = '',
+    String wifiName = '',
   }) async {
     await _ensureInitialized();
 
@@ -109,6 +110,7 @@ class HiveHelper implements HunterDatabase {
           maxPriority = existing.priorityOrder;
         }
       }
+      final trimmedWifi = wifiName.trim();
       final card = CardModel(
         cardNumber: cardNumber,
         loginUrl: loginUrl,
@@ -116,12 +118,17 @@ class HiveHelper implements HunterDatabase {
         isUsed: false,
         notes: notes,
         priorityOrder: _foundCardsBox.isEmpty ? 1 : maxPriority + 1,
+        isAvailable: true,
+        wifiName: trimmedWifi,
       );
 
       // box.add() لإدراج الكرت وتوليد مفتاح رقمي تلقائي
       final key = await _foundCardsBox.add(card);
       // تحديث الكائن لحفظ المفتاح كـ id
       await _foundCardsBox.put(key, card.copyWith(id: key));
+      if (trimmedWifi.isNotEmpty) {
+        await recordKnownWifiSsid(trimmedWifi);
+      }
       return true;
     } catch (_) {
       return false;
@@ -164,6 +171,8 @@ class HiveHelper implements HunterDatabase {
         notes: raw.notes,
         priorityOrder: maxPriority,
         isAvailable: raw.isAvailable,
+        autoNotes: raw.autoNotes,
+        wifiName: raw.wifiName.trim(),
       );
 
       final key = await _foundCardsBox.add(cardToSave);
@@ -205,7 +214,7 @@ class HiveHelper implements HunterDatabase {
     }
   }
 
-  Future<void> setCardAvailability(int cardId, bool isAvailable) async {
+  Future<void> setCardAvailability(int cardId, bool? isAvailable) async {
     await _ensureInitialized();
     final card = _foundCardsBox.get(cardId);
     if (card != null) {
@@ -219,6 +228,89 @@ class HiveHelper implements HunterDatabase {
     if (card != null) {
       await _foundCardsBox.put(cardId, card.copyWith(notes: notes));
     }
+  }
+
+  Future<void> updateCardAutoNotes(int cardId, String autoNotes) async {
+    await _ensureInitialized();
+    final card = _foundCardsBox.get(cardId);
+    if (card != null) {
+      await _foundCardsBox.put(cardId, card.copyWith(autoNotes: autoNotes));
+    }
+  }
+
+  Future<void> setCardAvailabilityAndAutoNotes(
+    int cardId, {
+    required bool? isAvailable,
+    String? autoNotes,
+    String? wifiName,
+  }) async {
+    await _ensureInitialized();
+    final card = _foundCardsBox.get(cardId);
+    if (card != null) {
+      await _foundCardsBox.put(
+        cardId,
+        card.copyWith(
+          isAvailable: isAvailable,
+          autoNotes: autoNotes ?? card.autoNotes,
+          wifiName: wifiName ?? card.wifiName,
+        ),
+      );
+      if (wifiName != null && wifiName.trim().isNotEmpty) {
+        await recordKnownWifiSsid(wifiName.trim());
+      }
+    }
+  }
+
+  Future<void> updateCardWifiName(int cardId, String wifiName) async {
+    await _ensureInitialized();
+    final trimmed = wifiName.trim();
+    final card = _foundCardsBox.get(cardId);
+    if (card != null) {
+      await _foundCardsBox.put(cardId, card.copyWith(wifiName: trimmed));
+    }
+    if (trimmed.isNotEmpty) {
+      await recordKnownWifiSsid(trimmed);
+    }
+  }
+
+  Future<void> updateCardsWifiNameBatch(
+    List<int> cardIds,
+    String wifiName,
+  ) async {
+    await _ensureInitialized();
+    final trimmed = wifiName.trim();
+    for (final id in cardIds) {
+      final card = _foundCardsBox.get(id);
+      if (card != null) {
+        await _foundCardsBox.put(id, card.copyWith(wifiName: trimmed));
+      }
+    }
+    if (trimmed.isNotEmpty) {
+      await recordKnownWifiSsid(trimmed);
+    }
+  }
+
+  Future<void> recordKnownWifiSsid(String ssid) async {
+    final trimmed = ssid.trim();
+    if (trimmed.isEmpty) return;
+    await _ensureInitialized();
+    final list = await getKnownWifiSsids();
+    if (!list.contains(trimmed)) {
+      list.insert(0, trimmed);
+      await _hunterStateBox.put('known_wifi_ssids', list.join('\n'));
+    }
+  }
+
+  Future<List<String>> getKnownWifiSsids() async {
+    await _ensureInitialized();
+    final raw = _hunterStateBox.get('known_wifi_ssids')?.toString() ?? '';
+    if (raw.trim().isEmpty) return [];
+    return raw
+        .split('\n')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList();
   }
 
   /// تحديث ترتيب أولوية الكروت في رتل الاتصال التلقائي
