@@ -2,6 +2,29 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:networking/core/utils/platform_env.dart';
 
+class WifiConnectionInfo {
+  final bool isWifiConnected;
+  final String ssid;
+  final bool hasLocationPermission;
+  final bool isLocationEnabled;
+
+  const WifiConnectionInfo({
+    required this.isWifiConnected,
+    required this.ssid,
+    this.hasLocationPermission = true,
+    this.isLocationEnabled = true,
+  });
+
+  bool get needsLocationPermission =>
+      isWifiConnected && ssid.isEmpty && !hasLocationPermission;
+
+  bool get needsLocationEnabled =>
+      isWifiConnected &&
+      ssid.isEmpty &&
+      hasLocationPermission &&
+      !isLocationEnabled;
+}
+
 class NativeBridge {
   static const MethodChannel _channel = MethodChannel(
     'com.example.networking/native',
@@ -106,6 +129,45 @@ class NativeBridge {
     } catch (_) {
       return '';
     }
+  }
+
+  /// جلب معلومات اتصال الواي فاي التفصيلية (حالة الاتصال + الاسم + إذن الموقع + تفعيل GPS)
+  static Future<WifiConnectionInfo> getWifiConnectionInfo() async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) {
+      final ssid = (await PlatformEnv.getWindowsWifiSsid()).trim();
+      return WifiConnectionInfo(
+        isWifiConnected: ssid.isNotEmpty,
+        ssid: ssid,
+        hasLocationPermission: true,
+        isLocationEnabled: true,
+      );
+    }
+    try {
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'getWifiConnectionInfo',
+      );
+      if (raw != null) {
+        return WifiConnectionInfo(
+          isWifiConnected: raw['isWifiConnected'] == true,
+          ssid: (raw['ssid']?.toString() ?? '').trim(),
+          hasLocationPermission: raw['hasLocationPermission'] != false,
+          isLocationEnabled: raw['isLocationEnabled'] != false,
+        );
+      }
+    } catch (_) {}
+    final fallbackSsid = (await getCurrentWifiSsid()).trim();
+    return WifiConnectionInfo(
+      isWifiConnected: fallbackSsid.isNotEmpty,
+      ssid: fallbackSsid,
+    );
+  }
+
+  /// فتح إعدادات الموقع (GPS) مباشرة في أندرويد لتمكين قراءة اسم الشبكة والشبكات القريبة
+  static Future<void> openLocationSettings() async {
+    if (PlatformEnv.isWindows || PlatformEnv.isWeb) return;
+    try {
+      await _channel.invokeMethod('openLocationSettings');
+    } catch (_) {}
   }
 
   /// جلب قائمة شبكات الواي فاي المحفوظة أو القريبة في الجهاز (أندرويد + ويندوز)

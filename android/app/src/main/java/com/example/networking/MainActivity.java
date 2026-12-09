@@ -46,6 +46,7 @@ public class MainActivity extends FlutterActivity {
     private BroadcastReceiver wifiNetworkReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
     private String lastBroadcastSsid = "";
+    private volatile String cachedCallbackSsid = "";
 
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
@@ -192,6 +193,15 @@ public class MainActivity extends FlutterActivity {
                         }
                         case "getCurrentWifiSsid": {
                             result.success(getCurrentWifiSsid());
+                            break;
+                        }
+                        case "getWifiConnectionInfo": {
+                            result.success(getWifiConnectionInfo());
+                            break;
+                        }
+                        case "openLocationSettings": {
+                            openLocationSettings();
+                            result.success(true);
                             break;
                         }
                         case "getSavedWifiNetworks": {
@@ -361,39 +371,91 @@ public class MainActivity extends FlutterActivity {
                     NetworkRequest request = new NetworkRequest.Builder()
                             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                             .build();
-                    networkCallback = new ConnectivityManager.NetworkCallback() {
-                        @Override
-                        public void onAvailable(@NonNull Network network) {
-                            checkAndNotifySsidChange();
-                        }
-
-                        @Override
-                        public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities capabilities) {
-                            checkAndNotifySsidChange();
-                            final boolean isCaptive = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
-                            final boolean isValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-                            if (isCaptive || !isValidated) {
-                                new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                                    if (methodChannel != null) {
-                                        Map<String, Object> args = new HashMap<>();
-                                        args.put("ssid", getCurrentWifiSsid());
-                                        args.put("isCaptive", isCaptive);
-                                        args.put("isValidated", isValidated);
-                                        methodChannel.invokeMethod("onCaptivePortalDetected", args);
-                                    }
-                                }, 500);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        networkCallback = new ConnectivityManager.NetworkCallback(
+                                ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+                        ) {
+                            @Override
+                            public void onAvailable(@NonNull Network network) {
+                                checkAndNotifySsidChange();
                             }
-                        }
 
-                        @Override
-                        public void onLost(@NonNull Network network) {
-                            lastBroadcastSsid = "";
-                        }
-                    };
+                            @Override
+                            public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities capabilities) {
+                                cacheSsidFromCapabilities(capabilities);
+                                checkAndNotifySsidChange();
+                                notifyCaptivePortalIfNeeded(capabilities);
+                            }
+
+                            @Override
+                            public void onLost(@NonNull Network network) {
+                                cachedCallbackSsid = "";
+                                lastBroadcastSsid = "";
+                                checkAndNotifySsidChange();
+                            }
+                        };
+                    } else {
+                        networkCallback = new ConnectivityManager.NetworkCallback() {
+                            @Override
+                            public void onAvailable(@NonNull Network network) {
+                                checkAndNotifySsidChange();
+                            }
+
+                            @Override
+                            public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities capabilities) {
+                                cacheSsidFromCapabilities(capabilities);
+                                checkAndNotifySsidChange();
+                                notifyCaptivePortalIfNeeded(capabilities);
+                            }
+
+                            @Override
+                            public void onLost(@NonNull Network network) {
+                                cachedCallbackSsid = "";
+                                lastBroadcastSsid = "";
+                                checkAndNotifySsidChange();
+                            }
+                        };
+                    }
                     cm.registerNetworkCallback(request, networkCallback);
                 }
             } catch (Exception ignored) {}
         }
+    }
+
+    private void cacheSsidFromCapabilities(@NonNull NetworkCapabilities capabilities) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                TransportInfo transportInfo = capabilities.getTransportInfo();
+                if (transportInfo instanceof WifiInfo) {
+                    String ssid = cleanSsid(((WifiInfo) transportInfo).getSSID());
+                    if (!ssid.isEmpty()) {
+                        cachedCallbackSsid = ssid;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void notifyCaptivePortalIfNeeded(@NonNull NetworkCapabilities capabilities) {
+        final boolean isCaptive = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
+        final boolean isValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        if (isCaptive || !isValidated) {
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (methodChannel != null) {
+                    Map<String, Object> args = new HashMap<>();
+                    args.put("ssid", getCurrentWifiSsid());
+                    args.put("isCaptive", isCaptive);
+                    args.put("isValidated", isValidated);
+                    methodChannel.invokeMethod("onCaptivePortalDetected", args);
+                }
+            }, 500);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        checkAndNotifySsidChange();
     }
 
     private void registerWifiBroadcastReceiver() {
@@ -433,7 +495,104 @@ public class MainActivity extends FlutterActivity {
         }, 700);
     }
 
+    private boolean isWifiActuallyConnected() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    Network active = cm.getActiveNetwork();
+                    if (active != null) {
+                        NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                        if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                            return true;
+                        }
+                    }
+                    // Also check all networks in case cellular is active while Wi-Fi captive portal is unvalidated
+                    Network[] all = cm.getAllNetworks();
+                    if (all != null) {
+                        for (Network net : all) {
+                            NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                                return true;
+                            }
+                        }
+                    }
+                } else {
+                    @SuppressWarnings("deprecation")
+                    NetworkInfo wifiInfo = cm.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+                    if (wifiInfo != null && wifiInfo.isConnected()) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.isWifiEnabled()) {
+                WifiInfo info = wm.getConnectionInfo();
+                if (info != null && info.getNetworkId() != -1) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private boolean hasWifiLocationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        boolean fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            boolean nearby = ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED;
+            return fine || nearby;
+        }
+        return fine;
+    }
+
+    private boolean isSystemLocationEnabled() {
+        try {
+            android.location.LocationManager lm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return true;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return lm.isLocationEnabled();
+            }
+            return lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)
+                    || lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER);
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    private void openLocationSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception ignored) {}
+    }
+
+    private Map<String, Object> getWifiConnectionInfo() {
+        Map<String, Object> info = new HashMap<>();
+        boolean connected = isWifiActuallyConnected();
+        String ssid = connected ? getCurrentWifiSsid() : "";
+        info.put("isWifiConnected", connected);
+        info.put("ssid", ssid);
+        info.put("hasLocationPermission", hasWifiLocationPermission());
+        info.put("isLocationEnabled", isSystemLocationEnabled());
+        return info;
+    }
+
     private String getCurrentWifiSsid() {
+        if (!isWifiActuallyConnected()) {
+            cachedCallbackSsid = "";
+            return "";
+        }
+
+        // 0. Cached unredacted SSID from NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) on Android 12+
+        if (cachedCallbackSsid != null && !cachedCallbackSsid.isEmpty()) {
+            return cachedCallbackSsid;
+        }
+
         // 1. On Android 10+ (API 29+), get transport info from active network capabilities
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
@@ -539,14 +698,20 @@ public class MainActivity extends FlutterActivity {
             }
         }
 
-        // 4. Nearby Wi-Fi scan results (works on Android 10+ with Location permission)
+        // 4. Nearby Wi-Fi scan results sorted by signal strength (works on Android 10+ with Location permission + GPS)
         try {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            if (hasWifiLocationPermission()) {
                 WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
                 if (wifiManager != null && wifiManager.isWifiEnabled()) {
+                    try {
+                        @SuppressWarnings("deprecation")
+                        boolean started = wifiManager.startScan();
+                    } catch (Exception ignored) {}
                     List<android.net.wifi.ScanResult> scanResults = wifiManager.getScanResults();
                     if (scanResults != null) {
-                        for (android.net.wifi.ScanResult sr : scanResults) {
+                        List<android.net.wifi.ScanResult> sorted = new ArrayList<>(scanResults);
+                        java.util.Collections.sort(sorted, (a, b) -> Integer.compare(b.level, a.level));
+                        for (android.net.wifi.ScanResult sr : sorted) {
                             if (sr != null && sr.SSID != null) {
                                 String cleaned = cleanSsid(sr.SSID);
                                 if (!cleaned.isEmpty()) {
@@ -640,6 +805,7 @@ public class MainActivity extends FlutterActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == 101) {
+            checkAndNotifySsidChange();
             if (!isIgnoringBatteryOptimizations()) {
                 new Handler(Looper.getMainLooper()).postDelayed(this::requestIgnoreBatteryOptimizations, 600);
             }
