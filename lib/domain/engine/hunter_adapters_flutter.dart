@@ -29,6 +29,8 @@ class FlutterHunterUnbanHandler implements HunterUnbanHandler {
 
 class FlutterHunterBrowserController implements HunterBrowserController {
   WebViewController? _controller;
+  void Function(String)? _onJsAlert;
+  int _consecutiveJsTimeouts = 0;
 
   String? _lastAlertMessage;
 
@@ -40,8 +42,19 @@ class FlutterHunterBrowserController implements HunterBrowserController {
     _lastAlertMessage = null;
   }
 
+  Future<void> _recoverControllerIfHung() async {
+    _consecutiveJsTimeouts++;
+    if (_consecutiveJsTimeouts >= 2) {
+      _consecutiveJsTimeouts = 0;
+      _controller = null;
+      await init(onJsAlert: _onJsAlert);
+    }
+  }
+
   @override
   Future<void> init({void Function(String)? onJsAlert}) async {
+    _onJsAlert = onJsAlert ?? _onJsAlert;
+    _consecutiveJsTimeouts = 0;
     const alertSuppressorScript = '''
       (function() {
         if (window.__alertInterceptionActive) return;
@@ -224,7 +237,21 @@ class FlutterHunterBrowserController implements HunterBrowserController {
         })();
       ''';
 
-      final raw = (await _controller!.runJavaScriptReturningResult(jsInspect)).toString();
+      final rawResult = await _controller!
+          .runJavaScriptReturningResult(jsInspect)
+          .timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => '__JS_TIMEOUT__',
+          );
+      final raw = rawResult.toString();
+      if (raw == '__JS_TIMEOUT__') {
+        await _recoverControllerIfHung();
+        return const DomInspectionResult(
+          isReady: false,
+          reason: 'inspect_js_timeout',
+        );
+      }
+      _consecutiveJsTimeouts = 0;
       // On some platforms, result might be surrounded by quotes or escaped JSON
       String cleanJson = raw;
       if (cleanJson.startsWith('"') && cleanJson.endsWith('"')) {
@@ -384,8 +411,14 @@ class FlutterHunterBrowserController implements HunterBrowserController {
     ''';
 
     try {
-      await _controller!.runJavaScript(jsSubmit);
+      await _controller!.runJavaScript(jsSubmit).timeout(
+            const Duration(seconds: 5),
+          );
+      _consecutiveJsTimeouts = 0;
       return true;
+    } on TimeoutException {
+      await _recoverControllerIfHung();
+      return false;
     } catch (_) {
       return false;
     }
@@ -441,7 +474,101 @@ class FlutterHunterBrowserController implements HunterBrowserController {
       })();
     ''';
 
-    await _controller!.runJavaScript(jsLogout);
+    try {
+      await _controller!.runJavaScript(jsLogout).timeout(
+            const Duration(seconds: 5),
+          );
+      _consecutiveJsTimeouts = 0;
+    } on TimeoutException {
+      await _recoverControllerIfHung();
+    }
+  }
+
+  @override
+  Future<CardPortalSnapshot?> extractPortalSnapshot() async {
+    if (_controller == null) return null;
+    try {
+      const jsExtract = '''
+        (function() {
+          try {
+            var html = document.documentElement ? document.documentElement.innerHTML : "";
+            var text = document.body ? (document.body.innerText || "") : "";
+            var t = (typeof time2 !== "undefined" && time2) ? String(time2) : "";
+            var b = (typeof by !== "undefined" && by) ? String(by) : "";
+            return JSON.stringify({ time2: t, by: b, text: text, html: html.slice(0, 6000) });
+          } catch(e) {
+            return "";
+          }
+        })();
+      ''';
+      final raw = (await _controller!
+              .runJavaScriptReturningResult(jsExtract)
+              .timeout(const Duration(seconds: 4), onTimeout: () => ''))
+          .toString();
+      if (raw.isEmpty || raw == 'null') return null;
+
+      String cleanJson = raw;
+      if (cleanJson.startsWith('"') && cleanJson.endsWith('"')) {
+        cleanJson = jsonDecode(cleanJson) as String;
+      }
+      final parsed = jsonDecode(cleanJson) as Map<String, dynamic>;
+      final jsTime = (parsed['time2'] ?? '').toString().trim();
+      final jsBy = (parsed['by'] ?? '').toString().trim();
+      if (jsTime.isNotEmpty || jsBy.isNotEmpty) {
+        final formattedTime =
+            jsTime.isNotEmpty ? CardPortalSnapshot.formatDurationToken(jsTime) : null;
+        final formattedData = jsBy.isEmpty
+            ? null
+            : (jsBy.toLowerCase() == 'unlimited' ? 'مفتوح' : jsBy);
+        final snap = CardPortalSnapshot(
+          remainingTime: formattedTime,
+          remainingData: formattedData,
+        );
+        if (snap.hasAny) return snap;
+      }
+      final combined = '${parsed['text'] ?? ''}\n${parsed['html'] ?? ''}';
+      return CardPortalSnapshot.tryParseFromText(combined);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> isLogoutConfirmedPage() async {
+    if (_controller == null) return false;
+    try {
+      const jsCheck = '''
+        (function() {
+          try {
+            var href = (window.location.href || "").toLowerCase();
+            var text = (document.body ? (document.body.innerText || "") : "") + " " + (document.title || "");
+            var confirmed = href.indexOf("/logout") !== -1 ||
+                            text.indexOf("تم تسجيل الخروج بنجاح") !== -1 ||
+                            text.indexOf("تسجيل الدخول بكرت جديد") !== -1 ||
+                            text.toLowerCase().indexOf("you have just logged out") !== -1;
+            if (confirmed) {
+              try {
+                if (typeof deleteAllCookies === "function") {
+                  deleteAllCookies();
+                }
+              } catch(e) {}
+            }
+            return confirmed ? "1" : "0";
+          } catch(e) {
+            return "0";
+          }
+        })();
+      ''';
+      final raw = (await _controller!
+              .runJavaScriptReturningResult(jsCheck)
+              .timeout(const Duration(seconds: 4), onTimeout: () => '0'))
+          .toString()
+          .replaceAll('"', '')
+          .trim();
+      return raw == '1' || raw == 'true';
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
