@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v5.0.0] - 2026-12-09
+
+### Fixed
+- **Android 12+ Wi-Fi SSID Detection (`FLAG_INCLUDE_LOCATION_INFO`)**: Updated `MainActivity.registerNetworkCallback()` to use `ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO` on Android 12+ (API 31+) and cache the unredacted SSID from `onCapabilitiesChanged`, plus automatic refresh in `onResume()` and `onRequestPermissionsResult()`.
+- **Accurate Wi-Fi Connected vs. GPS/Permission Missing Diagnostics**: Added `getWifiConnectionInfo()` and `openLocationSettings()` in `MainActivity.java` and `WifiConnectionInfo` in `NativeBridge` so the app never falsely displays "Not connected to Wi-Fi" when Wi-Fi is connected but Android hides the SSID due to Location (GPS) being off or missing permission.
+- **Signal-Sorted Nearby Wi-Fi Discovery & Persistent Known Networks**: Triggered `startScan()` and sorted `WifiManager.getScanResults()` by signal strength (`level` descending), automatically persisting discovered SSIDs into Hive's `known_wifi_ssids` history.
+- **1-Tap GPS & Permission Actions in Cards Tab & Wi-Fi Picker**: Updated the Live Wi-Fi Bar (`HuntedCardsView`) and Wi-Fi assignment dialog (`CardsDialogs.showAssignWifiNetworkDialog`) with clear diagnostic banners, 1-tap "Enable GPS" / "Grant Permission" buttons, and an in-dialog refresh button.
+
+### Changed
+- Bumped application version to `5.0.0+7` in `pubspec.yaml` and created the `version-5` release line branch.
+
+---
+
 ## [v4.0.0] - 2026-12-09
 
 ### Added
@@ -96,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Background Service & Android 14 Support**: Foreground service, WakeLocks, brand shield notification icons across densities, Wi-Fi `NetworkCallback`, and battery optimization flow.
 - **Modern UI & Cards Management**: Animated bottom navigation dock, Cairo font theme, TabBar for hunted & tested cards with `PaginatedDataTable`, Excel export (`status_logs_v2.xlsx`), formatted text sharing, and Developer Info tab.
 
+[v5.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v4.0.0...v5.0.0
 [v4.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v3.0.0...v4.0.0
 [v3.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v2.1.0...v3.0.0
 [v2.1.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v2.0.0...v2.1.0
