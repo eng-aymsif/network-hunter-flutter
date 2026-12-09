@@ -12,8 +12,9 @@
 
 - **Multi-Platform Architecture** — Runs on Android, Windows Desktop (100% offline desktop build support), and Web with a responsive Master-Detail UI
 - **Captive Portal Hunting Engine** — State-machine engine with dynamic JS injection, interruptible delays, strict WebView timeouts, and fail-safe stop watchdog
-- **Sequential Card Availability Checker** — Verify availability of selected or individual saved cards with retry handling and clean session logout without mutating hunt state
-- **Smart Auto-Login Queue** — Automatic login queue for hunted cards with drag-and-drop priority ordering and dual captive portal detection
+- **Sequential Card Availability Checker & Interactive Summary** — 3-state card availability (`Available`, `Unavailable`, `Unchecked`), Wi-Fi SSID mismatch skipping, automatic portal remaining time/data extraction, configurable fast `/logout` & post-success delay skip, `HunterForegroundService` background protection, and an interactive post-check summary dialog with copy/select/export actions
+- **Per-Card Wi-Fi Binding & Network-Aware Auto-Login** — Bind cards to Wi-Fi SSIDs via a saved/nearby/current network picker, filter by current Wi-Fi via the Live Wi-Fi Bar, enforce strict 3-way real login verification (`success` / `rejected` / `networkError`), and automatically skip mismatched cards or abort auto-login when Wi-Fi is off
+- **Separated Auto-Notes vs. User Notes** — Dedicated `autoNotes` field for portal status & remaining time/data snapshots, keeping user `notes` completely untouched by automated operations
 - **Persistent Background Hunting (Android)** — Native `HunterForegroundService` with WakeLocks, live notification updates, custom alert sound/vibration controls, and task lifecycle handling
 - **Excel Export, Template Generation & Positional Import** — Export and import both cards (`status_logs_v2.xlsx` schema) and app settings across Android, Windows, and Web with downloadable `.xlsx` templates, positional column parsing, and pre-import validation previews
 - **Full Hive JSON Backup & Restore** — Export and restore all 5 Hive boxes (`found_cards`, `tested_cards`, `settings`, `hunter_state`, `subscription`) as a unified JSON archive across Android, Windows, and Web
@@ -25,8 +26,9 @@
 
 - **معمارية متعددة المنصات** — يعمل على Android وWindows Desktop (مع دعم البناء الكامل دون إنترنت) وWeb بواجهة متجاوبة (Master-Detail)
 - **محرك أتمتة بوابات الدخول** — محرك مبني على آلة حالات (State Machine) مع حقن JS ديناميكي، فترات انتظار قابلة للمقاطعة، ومهلات WebView صارمة مع حارس إيقاف آمن
-- **فحص توفر البطاقات التتابعي** — التحقق من توفر البطاقات المختارة أو بطاقة منفردة مع إعادة المحاولة التلقائية وتسجيل الخروج النظيف دون التأثير على إحصاءات الصيد
-- **طابور الدخول التلقائي الذكي** — طابور اتصال تلقائي للبطاقات المصطادة مع إعادة ترتيب الأولوية بالسحب والإفلات واكتشاف مزدوج لبوابات الدخول
+- **فحص توفر البطاقات التتابعي والملخص التفاعلي** — حالة توافر ثلاثية (متاح / غير متاح / غير مفحوص)، تخطي الكروت ذات الشبكة المختلفة، استخراج الوقت والتحميل المتبقي تلقائياً، خيارات تسريع الخروج عبر `/logout` وإلغاء انتظار الـ 10 ثوانٍ بعد النجاح، حماية الخلفية بـ `HunterForegroundService`، وديالوج ملخص تفاعلي بالنتائج وإجراءات سريعة
+- **ربط الكروت بشبكة الواي فاي والاتصال التلقائي الذكي** — تعيين اسم شبكة الواي فاي لكل كرت أو دفعة كروت عبر قائمة الشبكات المحفوظة والقريبة مع تمييز الشبكة المتصلة حالياً، شريط الشبكة الحي وفلتر «الحالية فقط»، تحقق فعلي صارم ثلاثي النتائج عند الاتصال بالكرت، وتجاوز الكروت المختلفة أو إيقاف الاتصال التلقائي فوراً عند إغلاق الواي فاي
+- **فصل الملاحظات التلقائية عن ملاحظات المستخدم** — حقل مستقل `autoNotes` لحفظ الوقت والتحميل المتبقي وحالة الاتصال/الخروج دون المساس بملاحظات المستخدم الخاصة
 - **الصيد الخلفي المستمر (Android)** — خدمة أصلية `HunterForegroundService` مع WakeLocks وإشعارات حية وأصوات واهتزازات تنبيه مخصصة وإدارة دورة حياة التطبيق
 - **تصدير واستيراد Excel وتوليد القوالب** — تصدير واستيراد البطاقات (مطابق لقالب `status_logs_v2.xlsx`) والإعدادات عبر Android وWindows وWeb مع توليد قوالب `.xlsx` جاهزة، والقراءة حسب ترتيب الأعمدة، ومعاينة وتحقق قبل الاعتماد
 - **النسخ الاحتياطي والاستعادة الكاملة لـ Hive (JSON)** — تصدير واستعادة جميع صناديق Hive الخمسة في ملف JSON موحّد عبر Android وWindows وWeb
@@ -45,6 +47,7 @@
 | `version-1` | v1.x release line (Android + Hive + Frappe Subscription) / خط إصدارات الجيل الأول |
 | `version-2` | v2.x release line (Multi-Platform + Availability Checker + Excel Import/Export) / خط إصدارات الجيل الثاني |
 | `version-3` | v3.x release line (Full Hive JSON Backup/Restore + Connection Speed + Excel Templates + Modular UI) / خط إصدارات الجيل الثالث |
+| `version-4` | v4.x release line (3-State Availability + Separated Auto-Notes + Fast Logout + Wi-Fi Card Binding + Real 3-Way Login Verification) / خط إصدارات الجيل الرابع |
 
 ---
 

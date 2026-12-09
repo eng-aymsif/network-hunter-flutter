@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v4.0.0] - 2026-12-09
+
+### Added
+- **Per-Card Wi-Fi SSID Binding & Saved/Nearby Network Picker**: Added `wifiName` (`@HiveField(9)`) to `CardModel`, Hive storage, and optional column G in `CardsExcelCodec`, plus native `getSavedWifiNetworks()` across Android (Root `WifiConfigStore.xml`, legacy `getConfiguredNetworks`, and `getScanResults`) and Windows (`netsh wlan show profiles`). Added single-card and bulk Wi-Fi assignment dialog highlighting the currently connected Wi-Fi as default.
+- **3-State Card Availability (`Available` / `Unavailable` / `Unchecked`)**: Upgraded `CardModel.isAvailable` to nullable `bool?` with a dedicated `غير مفحوص` filter chip and badge, preserving unchecked cards untouched on completion or manual stop.
+- **Separated Auto-Notes & Portal Quota Snapshot**: Added dedicated `autoNotes` (`@HiveField(8)`) separated from user `notes`, with automatic migration of legacy system notes and `CardPortalSnapshot` extraction of remaining time (`var time2`) and remaining data (`var by` / `unlimited`) from `/status` and `/logout`.
+- **Configurable Fast Logout & Post-Success Delay Skip**: Added 4 toggles in `SettingsModel`, `SettingsTab`, and `SettingsExcelCodec` (`fastAvailabilityLogout`, `skipDelayAfterSuccessInAvailability`, `fastHuntingLogout`, `skipDelayAfterSuccessInHunting`) with fast `/logout` + `deleteAllCookies()` polling and immediate advancement after successful availability checks.
+- **Interactive Batch Availability Summary & Live Wi-Fi Bar**: Added network-mismatch skipping during availability checks, an interactive post-check summary dialog (`showAvailabilitySummaryDialog`) with filterable KPIs and copy/select/export actions, and a Live Wi-Fi Bar with "Current Wi-Fi Only" filtering in `HuntedCardsView`.
+- **Network-Aware Auto-Login Safety**: `triggerAutoLoginIfNeeded` now aborts immediately if Wi-Fi is off/disconnected, skips cards belonging to different Wi-Fi networks, and stops without mutating card state on transient `networkError`.
+
+### Fixed
+- **Screen-Off WebView Deadlock & Unresponsive Stop Button**: Added `HunterForegroundService` (`PARTIAL_WAKE_LOCK` + `WifiLock`) during batch availability checks, strict 5s `.timeout()` and auto-recovery on all raw WebView JS calls in `FlutterHunterBrowserController`, and `_runGeneration` cancellation tokens + watchdog force-stop in `HunterEngine` and `CardsProvider`.
+- **False-Positive "Connected" Status in Single-Card Login**: Replaced boolean `loginWithCard` with strict 3-way `PortalLoginResult` (`success` / `rejected` / `networkError`), removing loose `isSuccessBody` keywords (`welcome`, `مرحباً`, `logout`, `connected`), fixing non-status 302 redirects, auto-logging out active prior sessions, and keeping card state untouched on network errors.
+
+### Changed
+- Bumped application version to `4.0.0+6` in `pubspec.yaml` and created the `version-4` release line branch.
+
+---
+
 ## [v3.0.0] - 2026-12-07
 
 ### Added
@@ -77,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Background Service & Android 14 Support**: Foreground service, WakeLocks, brand shield notification icons across densities, Wi-Fi `NetworkCallback`, and battery optimization flow.
 - **Modern UI & Cards Management**: Animated bottom navigation dock, Cairo font theme, TabBar for hunted & tested cards with `PaginatedDataTable`, Excel export (`status_logs_v2.xlsx`), formatted text sharing, and Developer Info tab.
 
+[v4.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v3.0.0...v4.0.0
 [v3.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v2.1.0...v3.0.0
 [v2.1.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v2.0.0...v2.1.0
 [v2.0.0]: https://github.com/eng-aymsif/network-hunter-flutter/compare/v1.1.0...v2.0.0
