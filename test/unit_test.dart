@@ -923,11 +923,15 @@ void main() {
       final provider = CardsProvider();
       await provider.loadCards();
 
-      // 1. All selected cards belong to a different Wi-Fi => skipped without mutating availability
+      // 1. All selected cards belong to a different Wi-Fi (when enableCardWifiName is true) => skipped without mutating availability
       final otherOnly = provider.cards.where((c) => c.cardNumber == '9101').toList();
       final summary = await provider.checkBatchAvailability(
         otherOnly,
-        SettingsModel(useWebView: false, delayBetween: 0),
+        SettingsModel(
+          useWebView: false,
+          delayBetween: 0,
+          enableCardWifiName: true,
+        ),
         currentWifiOverride: 'My_WiFi',
       );
       expect(summary.totalCount, 1);
@@ -952,11 +956,12 @@ void main() {
         isFalse,
       );
 
-      // 3. Auto-login on a Wi-Fi that matches NO unused cards => skips all without touching cards
+      // 3. Auto-login on a Wi-Fi that matches NO unused cards (when enableCardWifiName is true) => skips all without touching cards
       final autoResMismatch = await provider.triggerAutoLoginIfNeeded(
         config: SettingsModel(
           autoLoginWithHuntedCards: true,
           useWebView: false,
+          enableCardWifiName: true,
         ),
         isEngineRunning: false,
         forceAttempt: true,
@@ -1013,6 +1018,72 @@ void main() {
       );
       expect(ready.needsLocationPermission, isFalse);
       expect(ready.needsLocationEnabled, isFalse);
+    });
+
+    test('SettingsModel enableCardWifiName defaults to false and serializes cleanly', () {
+      final defaults = SettingsModel();
+      expect(defaults.enableCardWifiName, isFalse);
+
+      final enabled = defaults.copyWith(enableCardWifiName: true);
+      final restored = SettingsModel.fromMap(enabled.toMap());
+      expect(restored.enableCardWifiName, isTrue);
+    });
+
+    test('Active connected card pins to top and transitions previous card to used on switch or logout', () async {
+      final helper = HiveHelper.instance;
+      await helper.init();
+      await helper.clearAllCards();
+
+      await helper.importCardsBatch([
+        CardModel(
+          cardNumber: '6001',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-10 00:01:00',
+          isUsed: false,
+        ),
+        CardModel(
+          cardNumber: '6002',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-10 00:02:00',
+          isUsed: false,
+        ),
+        CardModel(
+          cardNumber: '6003',
+          loginUrl: 'http://a.com',
+          foundAt: '2026-12-10 00:03:00',
+          isUsed: false,
+        ),
+      ]);
+
+      final provider = CardsProvider();
+      await provider.loadCards();
+      final card6001 = provider.cards.firstWhere((c) => c.cardNumber == '6001');
+      final card6002 = provider.cards.firstWhere((c) => c.cardNumber == '6002');
+
+      // Connect card 6001 => pinned to index 0, isCurrentlyConnected=true, isUsed=true
+      await helper.setActiveConnectedCard(card6001.id!, autoNotes: 'متصل حالياً ✓');
+      await provider.loadCards();
+      expect(provider.cards.first.cardNumber, '6001');
+      expect(provider.cards.first.isCurrentlyConnected, isTrue);
+      expect(provider.cards.first.isUsed, isTrue);
+
+      // Connect card 6002 => 6001 becomes normal "used" (isCurrentlyConnected=false), 6002 pins to index 0
+      await helper.setActiveConnectedCard(card6002.id!, autoNotes: 'متصل حالياً ✓');
+      await provider.loadCards();
+      expect(provider.cards.first.cardNumber, '6002');
+      expect(provider.cards.first.isCurrentlyConnected, isTrue);
+      final oldCard = provider.cards.firstWhere((c) => c.cardNumber == '6001');
+      expect(oldCard.isCurrentlyConnected, isFalse);
+      expect(oldCard.isUsed, isTrue);
+
+      // Logout => 6002 transitions to normal "used"
+      await helper.setActiveConnectedCard(null);
+      await provider.loadCards();
+      final afterLogout = provider.cards.firstWhere((c) => c.cardNumber == '6002');
+      expect(afterLogout.isCurrentlyConnected, isFalse);
+      expect(afterLogout.isUsed, isTrue);
+
+      await helper.clearAllCards();
     });
   });
 }
