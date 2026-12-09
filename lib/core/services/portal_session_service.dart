@@ -1,12 +1,41 @@
 import 'package:dio/dio.dart';
 import 'package:networking/core/utils/native_bridge.dart';
+import 'package:networking/core/utils/platform_env.dart';
 import 'package:networking/data/models/settings_model.dart';
 import 'package:networking/domain/engine/hunter_adapters.dart';
 import 'package:networking/domain/engine/hunter_interfaces.dart';
 
-/// Handles direct captive-portal HTTP session operations:
-/// card login (with optional speed profile), captive-portal detection,
-/// and full logout + browser/cache/cookie purge.
+/// Strict 3-way outcome for captive-portal login attempts.
+enum PortalLoginOutcome {
+  /// Confirmed active portal session (reached /status or verified status DOM).
+  success,
+
+  /// Definitive portal rejection (invalid, expired, already used, or returned to clean login form).
+  rejected,
+
+  /// Network disconnected, portal unreachable, timeout, or ambiguous response (do NOT mutate card state).
+  networkError,
+}
+
+class PortalLoginResult {
+  final PortalLoginOutcome outcome;
+  final String message;
+  final CardPortalSnapshot? portalSnapshot;
+
+  const PortalLoginResult({
+    required this.outcome,
+    required this.message,
+    this.portalSnapshot,
+  });
+
+  bool get isSuccess => outcome == PortalLoginOutcome.success;
+  bool get isRejected => outcome == PortalLoginOutcome.rejected;
+  bool get isNetworkError => outcome == PortalLoginOutcome.networkError;
+}
+
+/// Handles direct captive-portal HTTP & WebView session operations:
+/// card login (with strict verification and automatic previous-session logout),
+/// captive-portal detection, and full logout + browser/cache/cookie purge.
 class PortalSessionService {
   const PortalSessionService();
 
@@ -27,27 +56,85 @@ class PortalSessionService {
     );
   }
 
-  /// Checks whether an HTML response body indicates an active logged-in session.
+  /// Strict check whether an HTML/text response confirms an ACTIVE logged-in status session.
+  /// Intentionally excludes loose words like "welcome", "مرحباً", "logout", or "connected"
+  /// that frequently appear on MikroTik login/error pages and cause false positives.
   bool isSuccessBody(String body) {
     final lower = body.toLowerCase();
-    const successKeywords = [
-      'logged in',
-      'welcome',
+    const strictStatusIndicators = [
       'you are logged in',
-      'log off',
-      'logout',
+      'session active',
       'bytes up',
       'bytes down',
-      'uptime',
       'session time',
-      'connected',
-      'مرحباً',
-      'تم تسجيل الدخول',
-      'تسجيل الخروج',
       'الوقت المتبقي',
+      'التحميل المتبقي',
       'الرصيد المتبقي',
+      'اضغط هنا لتسجيل الخروج',
     ];
-    return successKeywords.any(lower.contains);
+    return strictStatusIndicators.any(lower.contains);
+  }
+
+  bool _isStatusUrl(String url, String portalUrl) {
+    if (url.isEmpty) return false;
+    try {
+      final uri = Uri.parse(url);
+      final safePortal = portalUrl.contains('://')
+          ? portalUrl
+          : 'http://$portalUrl';
+      final portalUri = Uri.parse(safePortal);
+      if (uri.host.isEmpty ||
+          portalUri.host.isEmpty ||
+          uri.host.toLowerCase() != portalUri.host.toLowerCase()) {
+        return false;
+      }
+      return uri.pathSegments.any(
+        (segment) => segment.toLowerCase() == 'status',
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _isLoginUrl(String url, String portalUrl) {
+    if (url.isEmpty) return false;
+    try {
+      final uri = Uri.parse(url);
+      final safePortal = portalUrl.contains('://')
+          ? portalUrl
+          : 'http://$portalUrl';
+      final portalUri = Uri.parse(safePortal);
+      if (uri.host.isEmpty ||
+          portalUri.host.isEmpty ||
+          uri.host.toLowerCase() != portalUri.host.toLowerCase()) {
+        return false;
+      }
+      final path = uri.path.toLowerCase();
+      return path.isEmpty || path == '/' || path.contains('login');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _canReachPortal(String targetUrl) async {
+    try {
+      final safeUrl = targetUrl.contains('://')
+          ? targetUrl
+          : 'http://$targetUrl';
+      final uri = Uri.parse(safeUrl);
+      final host = uri.host;
+      final port = uri.hasPort && uri.port != 0
+          ? uri.port
+          : (uri.scheme == 'https' ? 443 : 80);
+      if (host.isEmpty) return false;
+      return await PlatformEnv.probePort(
+        host,
+        port,
+        timeout: const Duration(seconds: 3),
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Builds the form-urlencoded payload for captive portal login.
@@ -68,7 +155,6 @@ class PortalSessionService {
           ? config.speedField.trim()
           : SettingsModel.defaultSpeedField;
       data[speedFieldName] = effectiveSpeed;
-      // في بوابات المايكروتك، دالة copyTextValue(this.value) تنسخ قيمة السرعة إلى حقل domain
       if (speedFieldName.toLowerCase() != 'domain') {
         data['domain'] = effectiveSpeed;
       }
@@ -76,33 +162,100 @@ class PortalSessionService {
     return data;
   }
 
-  /// Submits a card login request and returns `true` on confirmed session success.
-  /// When `config.useWebView` is enabled (and no `customDio` is injected), uses
-  /// the embedded WebView so portal JS (`copyTextValue`, `saleem`, `saveUsername`,
-  /// speed radio inputs, and popup submit) executes identically to the browser.
+  /// Backward-compatible boolean wrapper around [loginWithCardDetailed].
   Future<bool> loginWithCard({
     required String cardNumber,
     required SettingsModel config,
     Dio? customDio,
   }) async {
+    final result = await loginWithCardDetailed(
+      cardNumber: cardNumber,
+      config: config,
+      customDio: customDio,
+    );
+    return result.isSuccess;
+  }
+
+  /// Submits a card login request with strict 3-way verification:
+  /// - `success`: confirmed active session on `/status` (plus optional remaining time/data).
+  /// - `rejected`: definitive portal rejection (invalid / expired / already used / returned to login form).
+  /// - `networkError`: offline / unreachable / timeout / ambiguous response (never mutates card state).
+  Future<PortalLoginResult> loginWithCardDetailed({
+    required String cardNumber,
+    required SettingsModel config,
+    Dio? customDio,
+    HunterBrowserController? customBrowser,
+  }) async {
     final baseUrl = config.url.replaceAll(RegExp(r'/+$'), '');
     final loginUrl = '$baseUrl${config.loginPath}';
+    final logoutUrl = '$baseUrl${config.logoutPath}';
 
-    if (config.useWebView && customDio == null) {
+    // 1. Connectivity probe (skip when customDio or customBrowser is injected for tests)
+    if (customDio == null && customBrowser == null) {
+      final reachable = await _canReachPortal(loginUrl);
+      if (!reachable) {
+        return const PortalLoginResult(
+          outcome: PortalLoginOutcome.networkError,
+          message: 'تعذر الوصول لبوابة الشبكة — تأكد من اتصالك بالواي فاي',
+        );
+      }
+    }
+
+    if ((config.useWebView && customDio == null) || customBrowser != null) {
       final webViewResult = await _loginWithWebView(
         cardNumber: cardNumber,
         config: config,
         loginUrl: loginUrl,
+        logoutUrl: logoutUrl,
+        customBrowser: customBrowser,
       );
       if (webViewResult != null) {
         return webViewResult;
       }
     }
 
+    return _loginWithHttp(
+      cardNumber: cardNumber,
+      config: config,
+      loginUrl: loginUrl,
+      logoutUrl: logoutUrl,
+      customDio: customDio,
+    );
+  }
+
+  Future<PortalLoginResult> _loginWithHttp({
+    required String cardNumber,
+    required SettingsModel config,
+    required String loginUrl,
+    required String logoutUrl,
+    Dio? customDio,
+  }) async {
     final dio = customDio ?? _createDio(config.navTimeout);
     final data = buildLoginPayload(cardNumber: cardNumber, config: config);
 
     try {
+      // If a previous session is active (only check when not using a minimal mock dio
+      // or handle gracefully if GET /status fails)
+      if (customDio == null) {
+        try {
+          final preCheck = await dio.get(
+            loginUrl,
+            options: Options(followRedirects: false),
+          );
+          final preLoc = preCheck.headers.value('location') ?? '';
+          final preBody = preCheck.data.toString();
+          if (_isStatusUrl(preLoc, loginUrl) || isSuccessBody(preBody)) {
+            await dio.get(logoutUrl, options: Options(followRedirects: true));
+            await dio.get(
+              logoutUrl.contains('?')
+                  ? '$logoutUrl&erase-cookie=1'
+                  : '$logoutUrl?erase-cookie=1',
+              options: Options(followRedirects: true),
+            );
+          }
+        } catch (_) {}
+      }
+
       final response = await dio.post(
         loginUrl,
         data: data,
@@ -117,28 +270,97 @@ class PortalSessionService {
       final location = response.headers.value('location') ?? '';
 
       if (statusCode == 302 || statusCode == 303 || statusCode == 301) {
-        return location.toLowerCase().contains('status') ||
-            !location.toLowerCase().contains('login');
+        if (location.isNotEmpty) {
+          final resolved = Uri.parse(loginUrl).resolve(location).toString();
+          if (_isStatusUrl(resolved, loginUrl)) {
+            CardPortalSnapshot? snap;
+            if (customDio == null) {
+              try {
+                final statusRes = await dio.get(resolved);
+                snap = CardPortalSnapshot.tryParseFromText(
+                  statusRes.data.toString(),
+                );
+              } catch (_) {}
+            }
+            return PortalLoginResult(
+              outcome: PortalLoginOutcome.success,
+              message: 'تم الاتصال وتسجيل الدخول بنجاح',
+              portalSnapshot: snap,
+            );
+          }
+          if (_isLoginUrl(resolved, loginUrl)) {
+            return const PortalLoginResult(
+              outcome: PortalLoginOutcome.rejected,
+              message: 'الكرت غير صالح أو منتهي الصلاحية أو مستخدم حالياً',
+            );
+          }
+        }
+        return const PortalLoginResult(
+          outcome: PortalLoginOutcome.networkError,
+          message: 'استجابة إعادة توجيه غير محسومة من بوابة الشبكة',
+        );
       }
+
       if (statusCode == 200) {
-        return isSuccessBody(body);
+        if (_isRejectionText(body)) {
+          return const PortalLoginResult(
+            outcome: PortalLoginOutcome.rejected,
+            message: 'رفضت بوابة الشبكة الكرت (منتهي الصلاحية أو غير صالح)',
+          );
+        }
+        if (isSuccessBody(body)) {
+          return PortalLoginResult(
+            outcome: PortalLoginOutcome.success,
+            message: 'تم الاتصال وتسجيل الدخول بنجاح',
+            portalSnapshot: CardPortalSnapshot.tryParseFromText(body),
+          );
+        }
+        final lower = body.toLowerCase();
+        if (lower.contains('name="${config.usernameField.toLowerCase()}"') ||
+            lower.contains("name='${config.usernameField.toLowerCase()}'") ||
+            lower.contains('<input')) {
+          return const PortalLoginResult(
+            outcome: PortalLoginOutcome.rejected,
+            message: 'عادت البوابة لصفحة الدخول — الكرت غير متاح أو منتهي الصلاحية',
+          );
+        }
+        return const PortalLoginResult(
+          outcome: PortalLoginOutcome.networkError,
+          message: 'استجابة غير واضحة من بوابة الشبكة',
+        );
       }
-      return false;
+
+      return PortalLoginResult(
+        outcome: PortalLoginOutcome.networkError,
+        message: 'تعذر الاتصال ببوابة الشبكة (رمز الاستجابة: $statusCode)',
+      );
+    } on DioException catch (e) {
+      return PortalLoginResult(
+        outcome: PortalLoginOutcome.networkError,
+        message: e.type == DioExceptionType.connectionTimeout ||
+                e.type == DioExceptionType.receiveTimeout ||
+                e.type == DioExceptionType.sendTimeout
+            ? 'انتهت مهلة الاتصال ببوابة الشبكة'
+            : 'انقطع الاتصال أو تعذر الوصول لبوابة الشبكة',
+      );
     } catch (_) {
-      return false;
+      return const PortalLoginResult(
+        outcome: PortalLoginOutcome.networkError,
+        message: 'حدث خطأ في الاتصال ببوابة الشبكة',
+      );
     }
   }
 
-  /// Performs interactive WebView login (keeping the session active) so speed
-  /// radio buttons + `copyTextValue(value)` + portal JS run natively.
-  /// Returns `true` on success, `false` on definitive rejection, or `null` if
-  /// WebView is unavailable on this platform so HTTP fallback can run.
-  Future<bool?> _loginWithWebView({
+  /// Performs interactive WebView login with strict verification and automatic
+  /// logout of any pre-existing active session before attempting the chosen card.
+  Future<PortalLoginResult?> _loginWithWebView({
     required String cardNumber,
     required SettingsModel config,
     required String loginUrl,
+    required String logoutUrl,
+    HunterBrowserController? customBrowser,
   }) async {
-    final browser = createPlatformBrowserController();
+    final browser = customBrowser ?? createPlatformBrowserController();
     if (browser == null) return null;
 
     try {
@@ -147,18 +369,40 @@ class PortalSessionService {
 
       DomInspectionResult dom = const DomInspectionResult(isReady: false);
       for (int i = 0; i < 12; i++) {
-        await Future.delayed(const Duration(milliseconds: 500));
+        await Future.delayed(const Duration(milliseconds: 350));
         dom = await browser.inspectLoginPage(
           expectedField: config.usernameField,
         );
+        if (dom.isOfflinePage) {
+          return const PortalLoginResult(
+            outcome: PortalLoginOutcome.networkError,
+            message: 'لا يوجد اتصال ببوابة الشبكة (صفحة عدم الاتصال)',
+          );
+        }
+        // إذا كانت هناك جلسة سابقة نشطة على /status، نُسجّل الخروج منها أولاً!
         if (dom.isStatusPage) {
-          return true;
+          await browser.executeLogout();
+          await Future.delayed(const Duration(milliseconds: 500));
+          await browser.loadUrl(
+            logoutUrl.contains('?')
+                ? '$logoutUrl&erase-cookie=1'
+                : '$logoutUrl?erase-cookie=1',
+          );
+          await Future.delayed(const Duration(milliseconds: 400));
+          await browser.clearCookies();
+          await browser.clearLocalStorage();
+          await browser.clearCache();
+          await browser.loadUrl(loginUrl);
+          continue;
         }
         if (dom.isReady) break;
       }
 
       if (!dom.isReady) {
-        return null; // Fallback to direct HTTP POST
+        return const PortalLoginResult(
+          outcome: PortalLoginOutcome.networkError,
+          message: 'تعذر تحميل صفحة تسجيل الدخول من بوابة الشبكة',
+        );
       }
 
       final speedFieldName = config.speedField.trim().isNotEmpty
@@ -179,42 +423,100 @@ class PortalSessionService {
         injectSaveUsername: config.injectSaveUsername,
         usePopupSubmit: config.usePopupSubmit,
       );
-      if (!submitted) return null;
+      if (!submitted) {
+        return const PortalLoginResult(
+          outcome: PortalLoginOutcome.networkError,
+          message: 'تعذر إرسال بيانات الكرت إلى نموذج البوابة',
+        );
+      }
 
       final waitMs =
           ((config.postNavWait > 0 ? config.postNavWait : 5.0) * 1000)
-              .clamp(3000, 12000)
+              .clamp(3500, 12000)
               .toInt();
       final deadline = DateTime.now().add(Duration(milliseconds: waitMs));
 
-      await Future.delayed(const Duration(milliseconds: 700));
+      await Future.delayed(const Duration(milliseconds: 600));
       while (DateTime.now().isBefore(deadline)) {
-        await Future.delayed(const Duration(milliseconds: 350));
-        final curUrl = (await browser.currentUrl()).toLowerCase();
-        if (curUrl.contains('/status')) {
-          return true;
+        await Future.delayed(const Duration(milliseconds: 300));
+        final curUrl = await browser.currentUrl();
+
+        // 1. النجاح المؤكد عبر الرابط /status
+        if (_isStatusUrl(curUrl, loginUrl)) {
+          final snap = await browser.extractPortalSnapshot();
+          return PortalLoginResult(
+            outcome: PortalLoginOutcome.success,
+            message: 'تم الاتصال وتسجيل الدخول بنجاح',
+            portalSnapshot: snap,
+          );
         }
+
         final checkDom = await browser.inspectLoginPage(
           expectedField: config.usernameField,
         );
-        if (checkDom.isStatusPage) {
-          return true;
+        if (checkDom.isOfflinePage) {
+          return const PortalLoginResult(
+            outcome: PortalLoginOutcome.networkError,
+            message: 'انقطع الاتصال بالشبكة أثناء محاولة تسجيل الدخول',
+          );
         }
+        if (checkDom.isStatusPage && _isStatusUrl(checkDom.url, loginUrl)) {
+          final snap = await browser.extractPortalSnapshot();
+          return PortalLoginResult(
+            outcome: PortalLoginOutcome.success,
+            message: 'تم الاتصال وتسجيل الدخول بنجاح',
+            portalSnapshot: snap,
+          );
+        }
+
+        final alertMsg = browser.lastAlertMessage ?? '';
         final bodyText = (await browser.runJavaScriptReturningResult(
           '(document.body ? document.body.innerText : "") + " " + (document.title || "")',
         )).toString();
-        final combined = '$bodyText ${browser.lastAlertMessage ?? ''}';
-        if (isSuccessBody(combined)) {
-          return true;
-        }
+        final combined = '$bodyText $alertMsg';
+
+        // 2. فحص الرفض الصريح أولاً (قبل فحص النصوص)
         if (_isRejectionText(combined)) {
-          return false;
+          return PortalLoginResult(
+            outcome: PortalLoginOutcome.rejected,
+            message: alertMsg.trim().isNotEmpty
+                ? alertMsg.trim()
+                : 'رفضت البوابة الكرت (منتهي الصلاحية أو غير صالح أو مستخدم)',
+          );
+        }
+
+        // 3. فحص مؤشرات جلسة status الصارمة فقط
+        if (isSuccessBody(combined)) {
+          final snap = await browser.extractPortalSnapshot() ??
+              CardPortalSnapshot.tryParseFromText(bodyText);
+          return PortalLoginResult(
+            outcome: PortalLoginOutcome.success,
+            message: 'تم الاتصال وتسجيل الدخول بنجاح',
+            portalSnapshot: snap,
+          );
+        }
+
+        // 4. إذا أعادت البوابة تحميل نموذج الدخول فارغاً بعد الإرسال -> رفض قطعي
+        if (_isLoginUrl(curUrl, loginUrl) &&
+            checkDom.isReady &&
+            checkDom.hasUsernameInput &&
+            checkDom.hasSubmitButton) {
+          return const PortalLoginResult(
+            outcome: PortalLoginOutcome.rejected,
+            message: 'عادت البوابة لصفحة الدخول — الكرت منتهي أو غير متاح',
+          );
         }
       }
 
-      return false;
+      return const PortalLoginResult(
+        outcome: PortalLoginOutcome.networkError,
+        message: 'انتهت مهلة الانتظار دون استلام رد قطعي من بوابة الشبكة',
+      );
     } catch (_) {
-      return null;
+      return const PortalLoginResult(
+        outcome: PortalLoginOutcome.networkError,
+        message: 'حدث خطأ أثناء التواصل مع بوابة الشبكة',
+      );
     } finally {
       browser.dispose();
     }
@@ -224,11 +526,19 @@ class PortalSessionService {
     final lower = text.toLowerCase();
     return lower.contains('invalid') ||
         lower.contains('wrong password') ||
+        lower.contains('user not found') ||
+        lower.contains('unknown user') ||
+        lower.contains('already logged in') ||
+        lower.contains('no more sessions') ||
         lower.contains('expired') ||
         lower.contains('غير صحيح') ||
         lower.contains('غير صالح') ||
+        lower.contains('غير موجود') ||
+        lower.contains('مستخدم بالفعل') ||
+        lower.contains('مسجل دخول') ||
         lower.contains('انتهت صلاحية') ||
         lower.contains('انتهى رصيد') ||
+        lower.contains('الرصيد منتهي') ||
         lower.contains('فشل تسجيل الدخول');
   }
 
