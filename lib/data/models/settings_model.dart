@@ -37,6 +37,10 @@ class SettingsModel {
   final bool enableConnectionSpeed;
   final String connectionSpeedValue;
   final String speedField;
+  final bool fastAvailabilityLogout;
+  final bool skipDelayAfterSuccessInAvailability;
+  final bool fastHuntingLogout;
+  final bool skipDelayAfterSuccessInHunting;
 
   static const String defaultSoundLabel = 'الصوت الافتراضي للتطبيق';
   static const String defaultConnectionSpeed = '256k/768k';
@@ -81,6 +85,10 @@ class SettingsModel {
     this.enableConnectionSpeed = false,
     this.connectionSpeedValue = defaultConnectionSpeed,
     this.speedField = defaultSpeedField,
+    this.fastAvailabilityLogout = true,
+    this.skipDelayAfterSuccessInAvailability = true,
+    this.fastHuntingLogout = false,
+    this.skipDelayAfterSuccessInHunting = false,
   });
 
   SettingsModel copyWith({
@@ -122,6 +130,10 @@ class SettingsModel {
     bool? enableConnectionSpeed,
     String? connectionSpeedValue,
     String? speedField,
+    bool? fastAvailabilityLogout,
+    bool? skipDelayAfterSuccessInAvailability,
+    bool? fastHuntingLogout,
+    bool? skipDelayAfterSuccessInHunting,
   }) {
     return SettingsModel(
       url: url ?? this.url,
@@ -172,6 +184,14 @@ class SettingsModel {
           enableConnectionSpeed ?? this.enableConnectionSpeed,
       connectionSpeedValue: connectionSpeedValue ?? this.connectionSpeedValue,
       speedField: speedField ?? this.speedField,
+      fastAvailabilityLogout:
+          fastAvailabilityLogout ?? this.fastAvailabilityLogout,
+      skipDelayAfterSuccessInAvailability:
+          skipDelayAfterSuccessInAvailability ??
+              this.skipDelayAfterSuccessInAvailability,
+      fastHuntingLogout: fastHuntingLogout ?? this.fastHuntingLogout,
+      skipDelayAfterSuccessInHunting:
+          skipDelayAfterSuccessInHunting ?? this.skipDelayAfterSuccessInHunting,
     );
   }
 
@@ -215,6 +235,12 @@ class SettingsModel {
       'ENABLE_CONNECTION_SPEED': enableConnectionSpeed ? '1' : '0',
       'CONNECTION_SPEED_VALUE': connectionSpeedValue,
       'SPEED_FIELD': speedField,
+      'FAST_AVAILABILITY_LOGOUT': fastAvailabilityLogout ? '1' : '0',
+      'SKIP_DELAY_AFTER_SUCCESS_AVAILABILITY':
+          skipDelayAfterSuccessInAvailability ? '1' : '0',
+      'FAST_HUNTING_LOGOUT': fastHuntingLogout ? '1' : '0',
+      'SKIP_DELAY_AFTER_SUCCESS_HUNTING':
+          skipDelayAfterSuccessInHunting ? '1' : '0',
     };
   }
 
@@ -285,6 +311,13 @@ class SettingsModel {
       connectionSpeedValue:
           map['CONNECTION_SPEED_VALUE']?.toString() ?? defaultConnectionSpeed,
       speedField: map['SPEED_FIELD']?.toString() ?? defaultSpeedField,
+      fastAvailabilityLogout:
+          parseBool(map['FAST_AVAILABILITY_LOGOUT'], true),
+      skipDelayAfterSuccessInAvailability:
+          parseBool(map['SKIP_DELAY_AFTER_SUCCESS_AVAILABILITY'], true),
+      fastHuntingLogout: parseBool(map['FAST_HUNTING_LOGOUT'], false),
+      skipDelayAfterSuccessInHunting:
+          parseBool(map['SKIP_DELAY_AFTER_SUCCESS_HUNTING'], false),
     );
   }
 }

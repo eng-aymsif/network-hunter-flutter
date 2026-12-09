@@ -51,6 +51,10 @@ class _SettingsTabState extends State<SettingsTab> {
   bool _enableCardNotes = false;
   bool _enableExcelImportExport = false;
   bool _enableConnectionSpeed = false;
+  bool _fastAvailabilityLogout = true;
+  bool _skipDelayAfterSuccessInAvailability = true;
+  bool _fastHuntingLogout = false;
+  bool _skipDelayAfterSuccessInHunting = false;
   bool _isApplyingSettings = false;
 
   // إعدادات أصوات التنبيهات والاهتزاز (نجاح الاصطياد + الفشل/الحظر)
@@ -107,6 +111,11 @@ class _SettingsTabState extends State<SettingsTab> {
       _enableCardNotes = s.enableCardNotes;
       _enableExcelImportExport = s.enableExcelImportExport;
       _enableConnectionSpeed = s.enableConnectionSpeed;
+      _fastAvailabilityLogout = s.fastAvailabilityLogout;
+      _skipDelayAfterSuccessInAvailability =
+          s.skipDelayAfterSuccessInAvailability;
+      _fastHuntingLogout = s.fastHuntingLogout;
+      _skipDelayAfterSuccessInHunting = s.skipDelayAfterSuccessInHunting;
       _successSoundUri = s.successSoundUri;
       _successSoundName = s.successSoundName;
       _successSoundVolume = s.successSoundVolume;
@@ -591,6 +600,110 @@ class _SettingsTabState extends State<SettingsTab> {
                         settingsProv.updateSettings(
                           settingsProv.settings.copyWith(
                             skipAlreadyTested: val,
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // بطاقة 2.5: تسريع فحص التوافر والخروج
+                _buildSectionCard(
+                  title: 'تسريع فحص التوافر وتسجيل الخروج',
+                  icon: Icons.bolt_rounded,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'تسريع الخروج بعد نجاح فحص التوافر',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'الاعتماد على /logout وتأكيد «تم تسجيل الخروج بنجاح» مع مسح الكوكيز بدلاً من الانتظار الثابت الطويل.',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      value: _fastAvailabilityLogout,
+                      onChanged: (val) {
+                        setState(() => _fastAvailabilityLogout = val);
+                        settingsProv.updateSettings(
+                          settingsProv.settings.copyWith(
+                            fastAvailabilityLogout: val,
+                          ),
+                        );
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'إلغاء الانتظار بعد النجاح في فحص التوافر',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'الانتقال فوراً للكرت التالي عند نجاح الفحص دون انتظار مهلة delayBetween (10 ثوانٍ).',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      value: _skipDelayAfterSuccessInAvailability,
+                      onChanged: (val) {
+                        setState(
+                          () => _skipDelayAfterSuccessInAvailability = val,
+                        );
+                        settingsProv.updateSettings(
+                          settingsProv.settings.copyWith(
+                            skipDelayAfterSuccessInAvailability: val,
+                          ),
+                        );
+                      },
+                    ),
+                    const Divider(height: 12),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'تطبيق الخروج السريع في محرك الفحص العادي',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'استخدام نفس مسار الخروج السريع عبر /logout عند نجاح كرت في الفحص التلقائي العادي.',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      value: _fastHuntingLogout,
+                      onChanged: (val) {
+                        setState(() => _fastHuntingLogout = val);
+                        settingsProv.updateSettings(
+                          settingsProv.settings.copyWith(
+                            fastHuntingLogout: val,
+                          ),
+                        );
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'إلغاء الانتظار بعد النجاح في الفحص العادي',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'تخطي مهلة الانتظار التالية فقط عند نجاح الكرت في الفحص العادي (مع الإبقاء عليها عند الفشل).',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      value: _skipDelayAfterSuccessInHunting,
+                      onChanged: (val) {
+                        setState(() => _skipDelayAfterSuccessInHunting = val);
+                        settingsProv.updateSettings(
+                          settingsProv.settings.copyWith(
+                            skipDelayAfterSuccessInHunting: val,
                           ),
                         );
                       },
@@ -1527,6 +1640,10 @@ class _SettingsTabState extends State<SettingsTab> {
       speedField: _speedFieldCtrl.text.trim().isNotEmpty
           ? _speedFieldCtrl.text.trim()
           : SettingsModel.defaultSpeedField,
+      fastAvailabilityLogout: _fastAvailabilityLogout,
+      skipDelayAfterSuccessInAvailability: _skipDelayAfterSuccessInAvailability,
+      fastHuntingLogout: _fastHuntingLogout,
+      skipDelayAfterSuccessInHunting: _skipDelayAfterSuccessInHunting,
       successSoundUri: _successSoundUri,
       successSoundName: _successSoundName,
       successSoundVolume: _successSoundVolume,
@@ -1574,6 +1691,11 @@ class _SettingsTabState extends State<SettingsTab> {
       _enableCardNotes = s.enableCardNotes;
       _enableExcelImportExport = s.enableExcelImportExport;
       _enableConnectionSpeed = s.enableConnectionSpeed;
+      _fastAvailabilityLogout = s.fastAvailabilityLogout;
+      _skipDelayAfterSuccessInAvailability =
+          s.skipDelayAfterSuccessInAvailability;
+      _fastHuntingLogout = s.fastHuntingLogout;
+      _skipDelayAfterSuccessInHunting = s.skipDelayAfterSuccessInHunting;
       _successSoundUri = s.successSoundUri;
       _successSoundName = s.successSoundName;
       _successSoundVolume = s.successSoundVolume;

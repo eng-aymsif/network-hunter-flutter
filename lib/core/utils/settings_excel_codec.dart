@@ -74,6 +74,10 @@ class SettingsExcelCodec {
     'ENABLE_CONNECTION_SPEED': 'تفعيل تحديد سرعة الاستخدام عند الاتصال (1/0)',
     'CONNECTION_SPEED_VALUE': 'قيمة سرعة الاستخدام (مثل 256k/768k)',
     'SPEED_FIELD': 'اسم حقل سرعة الاستخدام في البوابة (الافتراضي speed)',
+    'FAST_AVAILABILITY_LOGOUT': 'تسريع الخروج عبر /logout بعد نجاح فحص التوافر (1/0)',
+    'SKIP_DELAY_AFTER_SUCCESS_AVAILABILITY': 'إلغاء الانتظار بعد نجاح الكرت في فحص التوافر (1/0)',
+    'FAST_HUNTING_LOGOUT': 'تفعيل الخروج السريع عبر /logout في الفحص العادي (1/0)',
+    'SKIP_DELAY_AFTER_SUCCESS_HUNTING': 'إلغاء الانتظار بعد نجاح الكرت في الفحص العادي (1/0)',
   };
 
   static Uint8List? encodeSettingsToExcelBytes(SettingsModel settings) {
