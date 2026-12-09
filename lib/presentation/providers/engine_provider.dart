@@ -65,6 +65,10 @@ class EngineProvider extends ChangeNotifier {
 
   Future<void> _initWifiMonitor() async {
     _currentWifiSsid = await NativeBridge.getCurrentWifiSsid();
+    if (_currentWifiSsid.isNotEmpty) {
+      await _db.recordKnownWifiSsid(_currentWifiSsid);
+      _cardsProvider?.setCurrentWifiSsid(_currentWifiSsid);
+    }
     final savedSsid = await _db.getState('last_hunting_ssid');
     if (savedSsid != null && savedSsid.isNotEmpty) {
       _huntingSsid = savedSsid;
@@ -72,6 +76,10 @@ class EngineProvider extends ChangeNotifier {
 
     NativeBridge.setWifiNetworkChangeListener((newSsid) async {
       _currentWifiSsid = newSsid;
+      if (newSsid.isNotEmpty) {
+        await _db.recordKnownWifiSsid(newSsid);
+      }
+      _cardsProvider?.setCurrentWifiSsid(newSsid);
       if (_huntingSsid.isEmpty) {
         final stored = await _db.getState('last_hunting_ssid');
         if (stored != null && stored.isNotEmpty) {
@@ -289,6 +297,11 @@ class EngineProvider extends ChangeNotifier {
       },
     );
     _engine!.configProvider = () => _settingsProvider!.settings;
+    _engine!.wifiNameProvider = () =>
+        _currentWifiSsid.isNotEmpty ? _currentWifiSsid : _huntingSsid;
+    if (_currentWifiSsid.isNotEmpty) {
+      _cardsProvider?.setCurrentWifiSsid(_currentWifiSsid);
+    }
   }
 
   Future<void> startHunting() async {

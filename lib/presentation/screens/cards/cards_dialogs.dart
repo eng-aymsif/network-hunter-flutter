@@ -1,7 +1,8 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:networking/core/constants/app_colors.dart';
+import 'package:networking/core/services/portal_session_service.dart';
 import 'package:networking/core/utils/cards_excel_codec.dart';
 import 'package:networking/core/utils/native_bridge.dart';
 import 'package:networking/data/models/card_model.dart';
@@ -92,6 +93,60 @@ class CardsDialogs {
                   ),
                   const Divider(height: 16),
 
+                  if (card.autoNotes.isNotEmpty)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.primary.withValues(alpha: 0.22),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: 2),
+                            child: Icon(
+                              Icons.info_outline_rounded,
+                              size: 16,
+                              color: AppColors.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'معلومات الكرت التلقائية',
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.accent,
+                                  ),
+                                ),
+                                Text(
+                                  card.autoNotes,
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
                   // 1. الاتصال وتسجيل الدخول بالكرت الآن
                   ListTile(
                     leading: const Icon(Icons.wifi, color: AppColors.success),
@@ -108,32 +163,120 @@ class CardsDialogs {
                     ),
                     onTap: () async {
                       Navigator.pop(ctx);
+                      final currentWifi =
+                          (await cardsProv.refreshCurrentWifiSsid()).trim();
+                      if (!context.mounted) return;
+
+                      // التحقق من اختلاف شبكة الكرت عن الشبكة المتصل بها الجهاز حالياً
+                      if (card.wifiName.trim().isNotEmpty &&
+                          currentWifi.isNotEmpty &&
+                          card.wifiName.trim().toLowerCase() !=
+                              currentWifi.toLowerCase()) {
+                        final action = await showDialog<String>(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            icon: const Icon(
+                              Icons.wifi_off_rounded,
+                              size: 44,
+                              color: AppColors.warning,
+                            ),
+                            title: const Text(
+                              'اختلاف شبكة الواي فاي',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            content: Text(
+                              'هذا الكرت مرتبط بشبكة "${card.wifiName}"، بينما الجهاز متصل حالياً بشبكة "$currentWifi".\n\nهل تريد فتح إعدادات الواي فاي لتبديل الشبكة أم المتابعة بالاتصال على أي حال؟',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 13,
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx, 'cancel'),
+                                child: const Text(
+                                  'إلغاء',
+                                  style: TextStyle(fontFamily: 'Cairo'),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () => Navigator.pop(dCtx, 'wifi'),
+                                icon: const Icon(Icons.wifi_find, size: 17),
+                                label: const Text(
+                                  'إعدادات الواي فاي',
+                                  style: TextStyle(fontFamily: 'Cairo'),
+                                ),
+                              ),
+                              ElevatedButton(
+                                onPressed: () =>
+                                    Navigator.pop(dCtx, 'continue'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.primary,
+                                  foregroundColor: Colors.white,
+                                ),
+                                child: const Text(
+                                  'المتابعة على أي حال',
+                                  style: TextStyle(fontFamily: 'Cairo'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (action == 'wifi') {
+                          await NativeBridge.openWifiSettings();
+                          return;
+                        }
+                        if (action != 'continue' || !context.mounted) return;
+                      }
+
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
-                            'جاري الاتصال وتسجيل الدخول بالكرت: ${card.cardNumber}...',
+                            'جاري التحقق الفعلي وتسجيل الدخول بالكرت: ${card.cardNumber}...',
                             style: const TextStyle(fontFamily: 'Cairo'),
                           ),
                         ),
                       );
-                      final ok = await cardsProv.loginAndConnectWithCard(
+                      final loginRes = await cardsProv.loginAndConnectWithCard(
                         card,
                         settingsProv.settings,
+                        currentWifiOverride: currentWifi,
                       );
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              ok
-                                  ? '🎉 تم الاتصال وتسجيل الدخول بنجاح! أنت الآن متصل بالإنترنت.'
-                                  : '❌ تعذر تسجيل الدخول بالكرت (الكرت غير صالح أو البوابة رفضت الطلب)',
-                              style: const TextStyle(fontFamily: 'Cairo'),
-                            ),
-                            backgroundColor:
-                                ok ? AppColors.success : AppColors.danger,
-                          ),
-                        );
+                      if (!context.mounted) return;
+                      final Color bgColor;
+                      final String msg;
+                      switch (loginRes.outcome) {
+                        case PortalLoginOutcome.success:
+                          bgColor = AppColors.success;
+                          final snap =
+                              loginRes.portalSnapshot?.formatSummary() ?? '';
+                          msg = snap.isNotEmpty
+                              ? '🎉 تم الاتصال الفعلي بنجاح! ($snap)'
+                              : '🎉 تم الاتصال وتسجيل الدخول بنجاح! أنت الآن متصل بالإنترنت.';
+                        case PortalLoginOutcome.rejected:
+                          bgColor = AppColors.danger;
+                          msg =
+                              '❌ ${loginRes.message} — تم تحديث حالة الكرت إلى غير متاح.';
+                        case PortalLoginOutcome.networkError:
+                          bgColor = AppColors.warning;
+                          msg =
+                              '⚠️ ${loginRes.message} (لم يتم تغيير حالة الكرت).';
                       }
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            msg,
+                            style: const TextStyle(fontFamily: 'Cairo'),
+                          ),
+                          backgroundColor: bgColor,
+                          duration: const Duration(seconds: 4),
+                        ),
+                      );
                     },
                   ),
 
@@ -190,25 +333,42 @@ class CardsDialogs {
                           ),
                         ),
                       );
-                      final ok = await cardsProv.checkSingleCardAvailability(
+                      final summary =
+                          await cardsProv.checkSingleCardAvailability(
                         card,
                         settingsProv.settings,
                         onLog: (m) => logsProv.addLog(m),
                       );
-                      if (context.mounted && ok != null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              ok
-                                  ? '✓ الكرت ${card.cardNumber} متاح وصالح للاستخدام!'
-                                  : '❌ الكرت ${card.cardNumber} غير متاح أو منتهي الصلاحية',
-                              style: const TextStyle(fontFamily: 'Cairo'),
-                            ),
-                            backgroundColor:
-                                ok ? AppColors.success : AppColors.danger,
-                          ),
-                        );
+                      if (!context.mounted || summary.items.isEmpty) return;
+                      final item = summary.items.first;
+                      Color bgColor;
+                      String text;
+                      switch (item.status) {
+                        case AvailabilityCheckItemStatus.available:
+                          bgColor = AppColors.success;
+                          text = item.detail.isNotEmpty
+                              ? '✓ الكرت ${card.cardNumber} متاح (${item.detail})'
+                              : '✓ الكرت ${card.cardNumber} متاح وصالح للاستخدام!';
+                        case AvailabilityCheckItemStatus.unavailable:
+                          bgColor = AppColors.danger;
+                          text =
+                              '❌ الكرت ${card.cardNumber} غير متاح أو منتهي الصلاحية';
+                        case AvailabilityCheckItemStatus.skippedNetworkMismatch:
+                          bgColor = AppColors.warning;
+                          text = '⏭️ ${item.detail}';
+                        case AvailabilityCheckItemStatus.notChecked:
+                          bgColor = Colors.blueGrey;
+                          text = '⏹️ تم إيقاف الفحص قبل اكتمال الكرت ${card.cardNumber}';
                       }
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            text,
+                            style: const TextStyle(fontFamily: 'Cairo'),
+                          ),
+                          backgroundColor: bgColor,
+                        ),
+                      );
                     },
                   ),
 
@@ -243,6 +403,35 @@ class CardsDialogs {
                     onTap: () {
                       Navigator.pop(ctx);
                       cardsProv.shareFormattedCards(targetList: [card]);
+                    },
+                  ),
+
+                  // 4.5 تغيير اسم شبكة الواي فاي للكرت
+                  ListTile(
+                    leading: const Icon(
+                      Icons.wifi_rounded,
+                      color: AppColors.primary,
+                    ),
+                    title: const Text(
+                      'تغيير اسم شبكة الواي فاي للكرت',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    subtitle: Text(
+                      card.wifiName.isEmpty
+                          ? 'غير مرتبط بشبكة حالياً — اضغط لتحديد الشبكة'
+                          : 'الشبكة الحالية للكرت: ${card.wifiName}',
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      showAssignWifiNetworkDialog(
+                        context,
+                        cardsProv,
+                        singleCard: card,
+                      );
                     },
                   ),
 
@@ -1101,7 +1290,7 @@ class CardsDialogs {
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 2),
                           child: Text(
-                            '• ${c.cardNumber}  (${c.isUsed ? 'مستخدم' : 'غير مستخدم'} • ${c.isAvailable ? 'متاح' : 'غير متاح'})',
+                            '• ${c.cardNumber}  (${c.isUsed ? 'مستخدم' : 'غير مستخدم'} • ${c.isAvailable == null ? 'غير مفحوص' : (c.isAvailable! ? 'متاح' : 'غير متاح')})',
                             style: const TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 11.5,
@@ -1201,9 +1390,10 @@ class CardsDialogs {
 
   static Future<void> handleExcelExport(
     BuildContext context,
-    CardsProvider cardsProv,
-  ) async {
-    if (cardsProv.selectedCount == 0) {
+    CardsProvider cardsProv, {
+    List<CardModel>? targetCards,
+  }) async {
+    if (targetCards == null && cardsProv.selectedCount == 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -1219,7 +1409,7 @@ class CardsDialogs {
     final shouldProceed = await ExcelDialogs.ensureStoragePermission(context);
     if (!shouldProceed || !context.mounted) return;
 
-    final ok = await cardsProv.exportCardsToExcel();
+    final ok = await cardsProv.exportCardsToExcel(targetCards: targetCards);
     if (!context.mounted) return;
 
     if (!ok) {
@@ -1242,6 +1432,630 @@ class CardsDialogs {
       countLabel: 'عدد الكروت المصدرة:',
       countUnit: 'كرت',
       shareTitlePrefix: 'مشاركة كروت الشبكة المصطادة',
+    );
+  }
+
+  /// نافذة اختيار أو تغيير اسم شبكة الواي فاي لكرت واحد أو مجموعة كروت محددة
+  static Future<void> showAssignWifiNetworkDialog(
+    BuildContext context,
+    CardsProvider cardsProv, {
+    CardModel? singleCard,
+  }) async {
+    final networks = await cardsProv.getAvailableWifiNetworks();
+    final currentWifi = cardsProv.currentWifiSsid.trim();
+    if (!context.mounted) return;
+
+    // الشبكة الحالية المتصل بها الجهاز تكون هي الخيار الافتراضي
+    String selectedWifi = currentWifi.isNotEmpty
+        ? currentWifi
+        : (singleCard?.wifiName.trim().isNotEmpty == true
+            ? singleCard!.wifiName.trim()
+            : (networks.isNotEmpty ? networks.first : ''));
+
+    final customCtrl = TextEditingController();
+    final titleText = singleCard != null
+        ? 'تحديد شبكة الواي فاي للكرت ${singleCard.cardNumber}'
+        : 'تغيير شبكة الواي فاي لـ (${cardsProv.selectedCount}) كرت';
+
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            title: Row(
+              children: [
+                const Icon(Icons.wifi_rounded, color: AppColors.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    titleText,
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (currentWifi.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: AppColors.success.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: AppColors.success.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.circle,
+                              size: 10,
+                              color: AppColors.success,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'المتصل بها الجهاز الآن: $currentWifi',
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.success,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (networks.isNotEmpty) ...[
+                      const Text(
+                        'الشبكات المحفوظة والمعروفة على الجهاز:',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 230),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: networks.length,
+                          itemBuilder: (_, index) {
+                            final net = networks[index];
+                            final isCurrent = currentWifi.isNotEmpty &&
+                                net.toLowerCase() == currentWifi.toLowerCase();
+                            final isPicked =
+                                customCtrl.text.trim().isEmpty &&
+                                    selectedWifi.toLowerCase() ==
+                                        net.toLowerCase();
+                            return ListTile(
+                              dense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              selected: isPicked,
+                              selectedTileColor:
+                                  AppColors.primary.withValues(alpha: 0.1),
+                              leading: Icon(
+                                isPicked
+                                    ? Icons.radio_button_checked
+                                    : Icons.radio_button_off,
+                                color: isPicked
+                                    ? AppColors.primary
+                                    : Colors.grey,
+                                size: 20,
+                              ),
+                              title: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      net,
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 13,
+                                        fontWeight: isCurrent || isPicked
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isCurrent)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.success
+                                            .withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: const Text(
+                                        'متصل الآن ●',
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.success,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              onTap: () {
+                                setDialogState(() {
+                                  customCtrl.clear();
+                                  selectedWifi = net;
+                                });
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ] else
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 10),
+                        child: Text(
+                          'لم يتم العثور على شبكات محفوظة تلقائياً — يمكنك كتابة اسم الشبكة أدناه.',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11.5,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ),
+                    TextField(
+                      controller: customCtrl,
+                      onChanged: (_) => setDialogState(() {}),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        labelText: 'أو اكتب اسم شبكة يدوياً',
+                        hintText: 'مثال: YemenNet_WiFi',
+                        prefixIcon: const Icon(Icons.edit_outlined, size: 18),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, '__CLEAR__'),
+                child: const Text(
+                  'إزالة الشبكة',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    color: AppColors.danger,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  'إلغاء',
+                  style: TextStyle(fontFamily: 'Cairo'),
+                ),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.check, size: 17),
+                label: const Text(
+                  'حفظ',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                onPressed: () {
+                  final manual = customCtrl.text.trim();
+                  Navigator.pop(ctx, manual.isNotEmpty ? manual : selectedWifi);
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    customCtrl.dispose();
+
+    if (chosen == null) return;
+    final finalWifi = chosen == '__CLEAR__' ? '' : chosen.trim();
+
+    if (singleCard != null && singleCard.id != null) {
+      await cardsProv.updateCardWifiName(singleCard.id!, finalWifi);
+    } else {
+      await cardsProv.updateSelectedCardsWifiName(finalWifi);
+    }
+
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          finalWifi.isEmpty
+              ? 'تم مسح اسم الشبكة بنجاح'
+              : '✅ تم تعيين اسم الشبكة إلى: $finalWifi',
+          style: const TextStyle(fontFamily: 'Cairo'),
+        ),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  }
+
+  /// ديالوج ملخص فحص التوافر التفصيلي والتفاعلي بعد اكتمال أو إيقاف الفحص
+  static Future<void> showAvailabilitySummaryDialog(
+    BuildContext context,
+    BatchAvailabilitySummary summary,
+    CardsProvider cardsProv,
+    SettingsProvider settingsProv,
+  ) async {
+    if (summary.items.isEmpty) return;
+
+    AvailabilityCheckItemStatus? filterStatus;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          final filtered = filterStatus == null
+              ? summary.items
+              : summary.items.where((i) => i.status == filterStatus).toList();
+
+          Widget statPill(
+            String label,
+            int count,
+            Color color,
+            AvailabilityCheckItemStatus? statusFilter,
+          ) {
+            final active = filterStatus == statusFilter;
+            return InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setDialogState(() => filterStatus = statusFilter),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: active
+                      ? color.withValues(alpha: 0.22)
+                      : color.withValues(alpha: isDark ? 0.12 : 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: active ? color : color.withValues(alpha: 0.3),
+                    width: active ? 1.5 : 0.8,
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '$count',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: color,
+                      ),
+                    ),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            title: Row(
+              children: [
+                Icon(
+                  summary.wasStopped
+                      ? Icons.stop_circle_outlined
+                      : Icons.fact_check_rounded,
+                  color: summary.wasStopped
+                      ? AppColors.warning
+                      : AppColors.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        summary.wasStopped
+                            ? 'ملخص فحص التوافر (تم الإيقاف)'
+                            : 'ملخص فحص التوافر (مكتمل)',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (summary.currentWifiSsid.isNotEmpty)
+                        Text(
+                          'الشبكة الحالية: ${summary.currentWifiSsid}',
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11,
+                            color: AppColors.success,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      statPill(
+                        'الكل',
+                        summary.totalCount,
+                        AppColors.primary,
+                        null,
+                      ),
+                      statPill(
+                        'متاح',
+                        summary.availableItems.length,
+                        AppColors.success,
+                        AvailabilityCheckItemStatus.available,
+                      ),
+                      statPill(
+                        'غير متاح',
+                        summary.unavailableItems.length,
+                        AppColors.danger,
+                        AvailabilityCheckItemStatus.unavailable,
+                      ),
+                      statPill(
+                        'تخطي شبكة',
+                        summary.skippedMismatchItems.length,
+                        AppColors.warning,
+                        AvailabilityCheckItemStatus.skippedNetworkMismatch,
+                      ),
+                      if (summary.notCheckedItems.isNotEmpty)
+                        statPill(
+                          'لم يُفحص',
+                          summary.notCheckedItems.length,
+                          Colors.blueGrey,
+                          AvailabilityCheckItemStatus.notChecked,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const Divider(height: 8),
+                      itemBuilder: (_, idx) {
+                        final item = filtered[idx];
+                        IconData icon;
+                        Color color;
+                        String statusText;
+                        switch (item.status) {
+                          case AvailabilityCheckItemStatus.available:
+                            icon = Icons.check_circle_rounded;
+                            color = AppColors.success;
+                            statusText = 'متاح';
+                          case AvailabilityCheckItemStatus.unavailable:
+                            icon = Icons.cancel_rounded;
+                            color = AppColors.danger;
+                            statusText = 'غير متاح';
+                          case AvailabilityCheckItemStatus
+                                .skippedNetworkMismatch:
+                            icon = Icons.wifi_off_rounded;
+                            color = AppColors.warning;
+                            statusText = 'متخطّى (اختلاف شبكة)';
+                          case AvailabilityCheckItemStatus.notChecked:
+                            icon = Icons.pause_circle_outline_rounded;
+                            color = Colors.blueGrey;
+                            statusText = 'لم يُفحص';
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Icon(icon, size: 18, color: color),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Text(
+                                        item.cardNumber,
+                                        style: const TextStyle(
+                                          fontFamily: 'Consolas',
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: color.withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          statusText,
+                                          style: TextStyle(
+                                            fontFamily: 'Cairo',
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: color,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (item.cardWifiName.isNotEmpty)
+                                    Text(
+                                      'الشبكة: ${item.cardWifiName}',
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 10.5,
+                                        color: Colors.grey,
+                                      ),
+                                    ),
+                                  if (item.detail.isNotEmpty)
+                                    Text(
+                                      item.detail,
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actionsAlignment: MainAxisAlignment.spaceBetween,
+            actions: [
+              if (summary.availableItems.isNotEmpty)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    TextButton.icon(
+                      icon: const Icon(Icons.copy, size: 15),
+                      label: const Text(
+                        'نسخ المتاح',
+                        style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                      ),
+                      onPressed: () async {
+                        final text = summary.availableItems
+                            .map((i) => i.cardNumber)
+                            .join('\n');
+                        await Clipboard.setData(ClipboardData(text: text));
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '📋 تم نسخ (${summary.availableItems.length}) كرت متاح',
+                              style: const TextStyle(fontFamily: 'Cairo'),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.checklist_rounded, size: 15),
+                      label: const Text(
+                        'تحديد المتاح',
+                        style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                      ),
+                      onPressed: () {
+                        final ids = summary.availableItems
+                            .map((i) => i.cardId)
+                            .whereType<int>();
+                        cardsProv.selectCardIds(ids);
+                        Navigator.pop(ctx);
+                      },
+                    ),
+                    if (settingsProv.settings.enableExcelImportExport)
+                      TextButton.icon(
+                        icon: const Icon(Icons.file_download_rounded, size: 15),
+                        label: const Text(
+                          'تصدير المتاح',
+                          style: TextStyle(fontFamily: 'Cairo', fontSize: 11.5),
+                        ),
+                        onPressed: () {
+                          final availIds = summary.availableItems
+                              .map((i) => i.cardId)
+                              .whereType<int>()
+                              .toSet();
+                          final targetCards = cardsProv.cards
+                              .where((c) => availIds.contains(c.id))
+                              .toList();
+                          Navigator.pop(ctx);
+                          if (targetCards.isNotEmpty) {
+                            handleExcelExport(
+                              context,
+                              cardsProv,
+                              targetCards: targetCards,
+                            );
+                          }
+                        },
+                      ),
+                  ],
+                ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text(
+                  'إغلاق',
+                  style: TextStyle(fontFamily: 'Cairo'),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

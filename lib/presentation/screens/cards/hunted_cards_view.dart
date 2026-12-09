@@ -281,6 +281,8 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                   isDark,
                 ),
               const SizedBox(height: 6),
+              _buildLiveWifiBar(context, cardsProv, settingsProv, isDark),
+              const SizedBox(height: 6),
               SizedBox(
                 height: 34,
                 child: ListView(
@@ -315,6 +317,17 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                       color: AppColors.danger,
                       onSelected: () =>
                           cardsProv.setFilter(CardFilterType.unavailable),
+                    ),
+                    const SizedBox(width: 6),
+                    _buildFilterChip(
+                      context: context,
+                      label: 'غير مفحوص',
+                      count: cardsProv.uncheckedCount,
+                      selected:
+                          cardsProv.activeFilter == CardFilterType.unchecked,
+                      color: Colors.blueGrey,
+                      onSelected: () =>
+                          cardsProv.setFilter(CardFilterType.unchecked),
                     ),
                     const SizedBox(width: 6),
                     _buildFilterChip(
@@ -379,9 +392,11 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                               size: 16,
                               color: AppColors.danger,
                             ),
-                            label: const Text(
-                              'إيقاف',
-                              style: TextStyle(
+                            label: Text(
+                              cardsProv.isStoppingBatch
+                                  ? 'فرض الإيقاف'
+                                  : 'إيقاف',
+                              style: const TextStyle(
                                 fontFamily: 'Cairo',
                                 fontSize: 11,
                                 fontWeight: FontWeight.bold,
@@ -582,6 +597,12 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                                           spacing: 4,
                                           runSpacing: 4,
                                           children: [
+                                            if (card.wifiName.isNotEmpty)
+                                              _buildWifiBadge(
+                                                context,
+                                                card.wifiName,
+                                                cardsProv.currentWifiSsid,
+                                              ),
                                             _buildAvailabilityBadge(
                                               context,
                                               card.isAvailable,
@@ -618,9 +639,63 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                                         ),
                                       ],
                                     ),
+                                    if (card.autoNotes.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isDark
+                                              ? AppColors.primary
+                                                  .withValues(alpha: 0.16)
+                                              : Colors.blueGrey
+                                                  .withValues(alpha: 0.08),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: AppColors.primary
+                                                .withValues(alpha: 0.2),
+                                            width: 0.7,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            const Padding(
+                                              padding: EdgeInsets.only(top: 2),
+                                              child: Icon(
+                                                Icons.info_outline_rounded,
+                                                size: 13.5,
+                                                color: AppColors.accent,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                card.autoNotes,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontFamily: 'Cairo',
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: isDark
+                                                      ? Colors.grey.shade200
+                                                      : Colors.blueGrey.shade800,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                     if (settingsProv.settings.enableCardNotes &&
                                         card.notes.isNotEmpty) ...[
-                                      const SizedBox(height: 6),
+                                      const SizedBox(height: 5),
                                       Container(
                                         width: double.infinity,
                                         padding: const EdgeInsets.symmetric(
@@ -786,8 +861,8 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                                   maxCrossAxisExtent: 540,
                                   mainAxisExtent:
                                       settingsProv.settings.enableCardNotes
-                                          ? 156
-                                          : 122,
+                                          ? 182
+                                          : 148,
                                   crossAxisSpacing: 12,
                                   mainAxisSpacing: 10,
                                 ),
@@ -960,7 +1035,7 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                   ),
                   onPressed: cardsProv.isCheckingBatch
                       ? null
-                      : () {
+                      : () async {
                           final engineProv = context.read<EngineProvider>();
                           if (engineProv.isRunning) {
                             ScaffoldMessenger.of(context).showSnackBar(
@@ -981,12 +1056,43 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
                               )
                               .toList();
                           if (selected.isEmpty) return;
-                          cardsProv.checkBatchAvailability(
+                          final summary =
+                              await cardsProv.checkBatchAvailability(
                             selected,
                             settingsProv.settings,
                             onLog: (m) => logsProv.addLog(m),
                           );
+                          if (!context.mounted || summary.items.isEmpty) return;
+                          await CardsDialogs.showAvailabilitySummaryDialog(
+                            context,
+                            summary,
+                            cardsProv,
+                            settingsProv,
+                          );
                         },
+                ),
+                const SizedBox(width: 6),
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  avatar: const Icon(
+                    Icons.wifi_rounded,
+                    size: 16,
+                    color: AppColors.primary,
+                  ),
+                  label: const Text(
+                    'تغيير الشبكة',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  onPressed: () => CardsDialogs.showAssignWifiNetworkDialog(
+                    context,
+                    cardsProv,
+                  ),
                 ),
                 const SizedBox(width: 6),
                 if (settingsProv.settings.enableExcelImportExport) ...[
@@ -1155,9 +1261,250 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
     );
   }
 
+  Widget _buildLiveWifiBar(
+    BuildContext context,
+    CardsProvider cardsProv,
+    SettingsProvider settingsProv,
+    bool isDark,
+  ) {
+    final currentWifi = cardsProv.currentWifiSsid.trim();
+    final distinctWifis = cardsProv.distinctCardWifiNames;
+    final hasCurrentWifi = currentWifi.isNotEmpty;
+    final currentCount = cardsProv.currentWifiCardsCount;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.04)
+            : (hasCurrentWifi
+                ? AppColors.success.withValues(alpha: 0.07)
+                : AppColors.warning.withValues(alpha: 0.08)),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: (hasCurrentWifi ? AppColors.success : AppColors.warning)
+              .withValues(alpha: 0.28),
+          width: 0.9,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            hasCurrentWifi ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+            size: 16,
+            color: hasCurrentWifi ? AppColors.success : AppColors.warning,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: InkWell(
+              onTap: () => cardsProv.refreshCurrentWifiSsid(),
+              child: Text(
+                hasCurrentWifi
+                    ? 'الشبكة الحالية: $currentWifi'
+                    : 'غير متصل بشبكة واي فاي (اضغط للتحديث)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: hasCurrentWifi
+                      ? AppColors.success
+                      : AppColors.warning,
+                ),
+              ),
+            ),
+          ),
+          if (hasCurrentWifi) ...[
+            const SizedBox(width: 4),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => cardsProv.toggleOnlyCurrentWifi(),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: cardsProv.onlyCurrentWifi
+                      ? AppColors.primary
+                      : AppColors.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  'الحالية فقط ($currentCount)',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: cardsProv.onlyCurrentWifi
+                        ? Colors.white
+                        : AppColors.primary,
+                  ),
+                ),
+              ),
+            ),
+          ],
+          if (distinctWifis.isNotEmpty) ...[
+            const SizedBox(width: 4),
+            PopupMenuButton<String>(
+              tooltip: 'فلترة حسب اسم الشبكة',
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                Icons.filter_list_rounded,
+                size: 18,
+                color: cardsProv.selectedWifiFilter != null
+                    ? AppColors.primary
+                    : Colors.grey,
+              ),
+              onSelected: (val) {
+                cardsProv.setWifiFilter(val == '__ALL__' ? null : val);
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: '__ALL__',
+                  child: Row(
+                    children: [
+                      Icon(
+                        cardsProv.selectedWifiFilter == null &&
+                                !cardsProv.onlyCurrentWifi
+                            ? Icons.check
+                            : Icons.wifi,
+                        size: 16,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'جميع الشبكات',
+                        style: TextStyle(fontFamily: 'Cairo', fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuDivider(),
+                for (final w in distinctWifis)
+                  PopupMenuItem(
+                    value: w,
+                    child: Row(
+                      children: [
+                        Icon(
+                          cardsProv.selectedWifiFilter == w
+                              ? Icons.check
+                              : Icons.wifi_rounded,
+                          size: 16,
+                          color: hasCurrentWifi &&
+                                  w.toLowerCase() == currentWifi.toLowerCase()
+                              ? AppColors.success
+                              : AppColors.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            w,
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (hasCurrentWifi && currentCount > 0 && !cardsProv.isCheckingBatch)
+            IconButton(
+              tooltip: 'فحص توافر كروت الشبكة الحالية فقط',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              icon: const Icon(
+                Icons.wifi_tethering,
+                size: 17,
+                color: AppColors.primary,
+              ),
+              onPressed: () async {
+                final engineProv = context.read<EngineProvider>();
+                if (engineProv.isRunning) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        '⚠️ يرجى إيقاف المحرك أولاً قبل تشغيل فحص توافر الكروت',
+                        style: TextStyle(fontFamily: 'Cairo'),
+                      ),
+                      backgroundColor: AppColors.warning,
+                    ),
+                  );
+                  return;
+                }
+                final logsProv = context.read<LogsProvider>();
+                final curLower = currentWifi.toLowerCase();
+                final matching = cardsProv.cards
+                    .where((c) => c.wifiName.trim().toLowerCase() == curLower)
+                    .toList();
+                if (matching.isEmpty) return;
+                final summary = await cardsProv.checkBatchAvailability(
+                  matching,
+                  settingsProv.settings,
+                  onLog: (m) => logsProv.addLog(m),
+                );
+                if (!context.mounted || summary.items.isEmpty) return;
+                await CardsDialogs.showAvailabilitySummaryDialog(
+                  context,
+                  summary,
+                  cardsProv,
+                  settingsProv,
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWifiBadge(
+    BuildContext context,
+    String cardWifi,
+    String currentWifi,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final matchesCurrent = currentWifi.trim().isNotEmpty &&
+        cardWifi.trim().toLowerCase() == currentWifi.trim().toLowerCase();
+    final color = matchesCurrent ? AppColors.success : AppColors.warning;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.2 : 0.12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            matchesCurrent ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+            size: 12.5,
+            color: color,
+          ),
+          const SizedBox(width: 4),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 96),
+            child: Text(
+              cardWifi,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 10.5,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAvailabilityBadge(
     BuildContext context,
-    bool isAvailable, {
+    bool? isAvailable, {
     CardAvailabilityCheckState? checkState,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -1216,20 +1563,40 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
         );
         label = 'غير متاح';
       case null:
-        bg = isAvailable
-            ? (isDark
-                ? AppColors.success.withValues(alpha: 0.2)
-                : AppColors.successLight)
-            : (isDark
-                ? AppColors.danger.withValues(alpha: 0.2)
-                : AppColors.dangerLight);
-        fg = isAvailable ? AppColors.success : AppColors.danger;
-        leading = Icon(
-          isAvailable ? Icons.check_circle_rounded : Icons.cancel_rounded,
-          size: 14,
-          color: fg,
-        );
-        label = isAvailable ? 'متاح' : 'غير متاح';
+        if (isAvailable == true) {
+          bg = isDark
+              ? AppColors.success.withValues(alpha: 0.2)
+              : AppColors.successLight;
+          fg = AppColors.success;
+          leading = const Icon(
+            Icons.check_circle_rounded,
+            size: 14,
+            color: AppColors.success,
+          );
+          label = 'متاح';
+        } else if (isAvailable == false) {
+          bg = isDark
+              ? AppColors.danger.withValues(alpha: 0.2)
+              : AppColors.dangerLight;
+          fg = AppColors.danger;
+          leading = const Icon(
+            Icons.cancel_rounded,
+            size: 14,
+            color: AppColors.danger,
+          );
+          label = 'غير متاح';
+        } else {
+          bg = isDark
+              ? Colors.blueGrey.withValues(alpha: 0.25)
+              : Colors.blueGrey.withValues(alpha: 0.12);
+          fg = isDark ? Colors.blueGrey.shade200 : Colors.blueGrey.shade700;
+          leading = Icon(
+            Icons.help_outline_rounded,
+            size: 14,
+            color: fg,
+          );
+          label = 'غير مفحوص';
+        }
     }
 
     return Container(

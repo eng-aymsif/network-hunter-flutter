@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -22,8 +23,61 @@ enum CardFilterType {
   all,
   available,
   unavailable,
+  unchecked,
   unused,
   used,
+}
+
+enum AvailabilityCheckItemStatus {
+  available,
+  unavailable,
+  skippedNetworkMismatch,
+  notChecked,
+}
+
+class AvailabilityCheckItemSummary {
+  final int? cardId;
+  final String cardNumber;
+  final String cardWifiName;
+  final AvailabilityCheckItemStatus status;
+  final String detail;
+
+  const AvailabilityCheckItemSummary({
+    required this.cardId,
+    required this.cardNumber,
+    required this.cardWifiName,
+    required this.status,
+    this.detail = '',
+  });
+}
+
+class BatchAvailabilitySummary {
+  final String currentWifiSsid;
+  final bool wasStopped;
+  final List<AvailabilityCheckItemSummary> items;
+
+  const BatchAvailabilitySummary({
+    required this.currentWifiSsid,
+    required this.wasStopped,
+    required this.items,
+  });
+
+  int get totalCount => items.length;
+  List<AvailabilityCheckItemSummary> get availableItems => items
+      .where((i) => i.status == AvailabilityCheckItemStatus.available)
+      .toList();
+  List<AvailabilityCheckItemSummary> get unavailableItems => items
+      .where((i) => i.status == AvailabilityCheckItemStatus.unavailable)
+      .toList();
+  List<AvailabilityCheckItemSummary> get skippedMismatchItems => items
+      .where(
+        (i) => i.status == AvailabilityCheckItemStatus.skippedNetworkMismatch,
+      )
+      .toList();
+  List<AvailabilityCheckItemSummary> get notCheckedItems => items
+      .where((i) => i.status == AvailabilityCheckItemStatus.notChecked)
+      .toList();
+  int get checkedCount => availableItems.length + unavailableItems.length;
 }
 
 class CardsProvider extends ChangeNotifier {
@@ -34,11 +88,17 @@ class CardsProvider extends ChangeNotifier {
   bool _isLoading = false;
   String _searchQuery = '';
   CardFilterType _activeFilter = CardFilterType.all;
+  String _currentWifiSsid = '';
+  bool _onlyCurrentWifi = false;
+  String? _selectedWifiFilter;
   final Set<int> _selectedIds = {};
   bool _isCheckingBatch = false;
+  bool _isStoppingBatch = false;
   String _batchCheckStatus = '';
   int _batchCheckedCount = 0;
   int _batchTotalCount = 0;
+  int _batchRunId = 0;
+  Timer? _batchStopWatchdog;
   HunterEngine? _availabilityEngine;
   final Map<int, CardAvailabilityCheckState> _cardCheckStates = {};
   int? _currentlyCheckingCardId;
@@ -55,23 +115,59 @@ class CardsProvider extends ChangeNotifier {
 
   CardFilterType get activeFilter => _activeFilter;
   String get searchQuery => _searchQuery;
+  String get currentWifiSsid => _currentWifiSsid;
+  bool get onlyCurrentWifi => _onlyCurrentWifi;
+  String? get selectedWifiFilter => _selectedWifiFilter;
+
+  List<String> get distinctCardWifiNames {
+    final names = <String>{};
+    for (final c in _cards) {
+      final w = c.wifiName.trim();
+      if (w.isNotEmpty) names.add(w);
+    }
+    final list = names.toList()..sort();
+    return list;
+  }
+
+  int get currentWifiCardsCount {
+    final cur = _currentWifiSsid.trim().toLowerCase();
+    if (cur.isEmpty) return 0;
+    return _cards.where((c) => c.wifiName.trim().toLowerCase() == cur).length;
+  }
 
   List<CardModel> get cards {
     Iterable<CardModel> filtered = _cards;
+    if (_onlyCurrentWifi && _currentWifiSsid.trim().isNotEmpty) {
+      final cur = _currentWifiSsid.trim().toLowerCase();
+      filtered = filtered.where((c) => c.wifiName.trim().toLowerCase() == cur);
+    } else if (_selectedWifiFilter != null &&
+        _selectedWifiFilter!.trim().isNotEmpty) {
+      final target = _selectedWifiFilter!.trim().toLowerCase();
+      filtered =
+          filtered.where((c) => c.wifiName.trim().toLowerCase() == target);
+    }
     switch (_activeFilter) {
       case CardFilterType.all:
         break;
       case CardFilterType.available:
-        filtered = filtered.where((c) => c.isAvailable);
+        filtered = filtered.where((c) => c.isAvailable == true);
       case CardFilterType.unavailable:
-        filtered = filtered.where((c) => !c.isAvailable);
+        filtered = filtered.where((c) => c.isAvailable == false);
+      case CardFilterType.unchecked:
+        filtered = filtered.where((c) => c.isAvailable == null);
       case CardFilterType.unused:
         filtered = filtered.where((c) => !c.isUsed);
       case CardFilterType.used:
         filtered = filtered.where((c) => c.isUsed);
     }
     if (_searchQuery.isNotEmpty) {
-      filtered = filtered.where((c) => c.cardNumber.contains(_searchQuery));
+      final q = _searchQuery.toLowerCase();
+      filtered = filtered.where(
+        (c) =>
+            c.cardNumber.toLowerCase().contains(q) ||
+            c.wifiName.toLowerCase().contains(q) ||
+            c.notes.toLowerCase().contains(q),
+      );
     }
     return filtered.toList();
   }
@@ -110,13 +206,16 @@ class CardsProvider extends ChangeNotifier {
   int get totalTestedCount => _testedCards.length;
   int get unusedCount => _cards.where((c) => !c.isUsed).length;
   int get usedCount => _cards.where((c) => c.isUsed).length;
-  int get availableCount => _cards.where((c) => c.isAvailable).length;
-  int get unavailableCount => _cards.where((c) => !c.isAvailable).length;
+  int get availableCount => _cards.where((c) => c.isAvailable == true).length;
+  int get unavailableCount =>
+      _cards.where((c) => c.isAvailable == false).length;
+  int get uncheckedCount => _cards.where((c) => c.isAvailable == null).length;
 
   Set<int> get selectedIds => _selectedIds;
   bool get isSelectionMode => _selectedIds.isNotEmpty;
   int get selectedCount => _selectedIds.length;
   bool get isCheckingBatch => _isCheckingBatch;
+  bool get isStoppingBatch => _isStoppingBatch;
   String get batchCheckStatus => _batchCheckStatus;
   int get batchCheckedCount => _batchCheckedCount;
   int get batchTotalCount => _batchTotalCount;
@@ -132,6 +231,76 @@ class CardsProvider extends ChangeNotifier {
   CardsProvider() {
     loadCards();
     loadTestedCards();
+    refreshCurrentWifiSsid();
+  }
+
+  Future<String> refreshCurrentWifiSsid() async {
+    final ssid = (await NativeBridge.getCurrentWifiSsid()).trim();
+    if (ssid != _currentWifiSsid) {
+      _currentWifiSsid = ssid;
+      if (ssid.isNotEmpty) {
+        await _db.recordKnownWifiSsid(ssid);
+      }
+      notifyListeners();
+    }
+    return _currentWifiSsid;
+  }
+
+  void setCurrentWifiSsid(String ssid) {
+    final trimmed = ssid.trim();
+    if (trimmed == _currentWifiSsid) return;
+    _currentWifiSsid = trimmed;
+    if (trimmed.isNotEmpty) {
+      _db.recordKnownWifiSsid(trimmed);
+    }
+    notifyListeners();
+  }
+
+  void toggleOnlyCurrentWifi() {
+    _onlyCurrentWifi = !_onlyCurrentWifi;
+    if (_onlyCurrentWifi) {
+      _selectedWifiFilter = null;
+    }
+    notifyListeners();
+  }
+
+  void setWifiFilter(String? wifiName) {
+    final trimmed = wifiName?.trim();
+    _selectedWifiFilter = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (_selectedWifiFilter != null) {
+      _onlyCurrentWifi = false;
+    }
+    notifyListeners();
+  }
+
+  /// جلب جميع أسماء شبكات الواي فاي المتاحة (المتصلة حالياً أولاً، ثم المحفوظة/القريبة بالجهاز، ثم المعروفة)
+  Future<List<String>> getAvailableWifiNetworks() async {
+    final merged = <String>{};
+    final current = await refreshCurrentWifiSsid();
+    if (current.isNotEmpty) merged.add(current);
+
+    final nativeSaved = await NativeBridge.getSavedWifiNetworks();
+    for (final s in nativeSaved) {
+      if (s.trim().isNotEmpty) merged.add(s.trim());
+    }
+
+    final known = await _db.getKnownWifiSsids();
+    for (final s in known) {
+      if (s.trim().isNotEmpty) merged.add(s.trim());
+    }
+
+    for (final c in _cards) {
+      if (c.wifiName.trim().isNotEmpty) merged.add(c.wifiName.trim());
+    }
+
+    return merged.toList();
+  }
+
+  void selectCardIds(Iterable<int> ids) {
+    _selectedIds
+      ..clear()
+      ..addAll(ids);
+    notifyListeners();
   }
 
   void setSearchQuery(String query) {
@@ -190,7 +359,20 @@ class CardsProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
     try {
-      _cards = await _db.getAllFoundCards();
+      final loaded = await _db.getAllFoundCards();
+      bool migratedAny = false;
+      for (final card in loaded) {
+        if (card.id != null && _isLegacyAutoNote(card.notes)) {
+          final legacyText = card.notes.trim();
+          final mergedAuto = card.autoNotes.trim().isEmpty
+              ? legacyText
+              : card.autoNotes;
+          await _db.updateCardAutoNotes(card.id!, mergedAuto);
+          await _db.updateCardNotes(card.id!, '');
+          migratedAny = true;
+        }
+      }
+      _cards = migratedAny ? await _db.getAllFoundCards() : loaded;
     } finally {
       _isLoading = false;
       notifyListeners();
@@ -262,7 +444,7 @@ class CardsProvider extends ChangeNotifier {
     await loadCards();
   }
 
-  Future<void> setCardAvailability(int cardId, bool isAvailable) async {
+  Future<void> setCardAvailability(int cardId, bool? isAvailable) async {
     await _db.setCardAvailability(cardId, isAvailable);
     final idx = _cards.indexWhere((c) => c.id == cardId);
     if (idx >= 0) {
@@ -282,6 +464,43 @@ class CardsProvider extends ChangeNotifier {
     } else {
       await loadCards();
     }
+  }
+
+  Future<void> updateAutoNotes(int cardId, String autoNotes) async {
+    await _db.updateCardAutoNotes(cardId, autoNotes);
+    final idx = _cards.indexWhere((c) => c.id == cardId);
+    if (idx >= 0) {
+      _cards[idx] = _cards[idx].copyWith(autoNotes: autoNotes);
+      notifyListeners();
+    } else {
+      await loadCards();
+    }
+  }
+
+  Future<void> updateCardWifiName(int cardId, String wifiName) async {
+    final trimmed = wifiName.trim();
+    await _db.updateCardWifiName(cardId, trimmed);
+    final idx = _cards.indexWhere((c) => c.id == cardId);
+    if (idx >= 0) {
+      _cards[idx] = _cards[idx].copyWith(wifiName: trimmed);
+      notifyListeners();
+    } else {
+      await loadCards();
+    }
+  }
+
+  Future<void> updateSelectedCardsWifiName(String wifiName) async {
+    if (_selectedIds.isEmpty) return;
+    final trimmed = wifiName.trim();
+    final ids = _selectedIds.toList();
+    await _db.updateCardsWifiNameBatch(ids, trimmed);
+    _cards = _cards.map((c) {
+      if (c.id != null && _selectedIds.contains(c.id)) {
+        return c.copyWith(wifiName: trimmed);
+      }
+      return c;
+    }).toList();
+    notifyListeners();
   }
 
   /// إعادة ترتيب الكروت غير المستخدمة عبر السحب والإفلات وحفظ الأولوية في قاعدة البيانات
@@ -370,14 +589,12 @@ class CardsProvider extends ChangeNotifier {
 
   // ==================== تصدير واستيراد إكسل (مطابق 100% لملف status_logs_v2.xlsx) ====================
 
-  Future<bool> exportCardsToExcel() async {
-    if (_cards.isEmpty || _selectedIds.isEmpty) return false;
+  Future<bool> exportCardsToExcel({List<CardModel>? targetCards}) async {
+    final listToExport = targetCards ??
+        _cards.where((c) => _selectedIds.contains(c.id)).toList();
+    if (listToExport.isEmpty) return false;
 
     try {
-      final listToExport =
-          _cards.where((c) => _selectedIds.contains(c.id)).toList();
-      if (listToExport.isEmpty) return false;
-
       final bytes = CardsExcelCodec.encodeCardsToExcelBytes(listToExport);
       if (bytes == null) return false;
 
@@ -505,6 +722,12 @@ class CardsProvider extends ChangeNotifier {
 
     if (list.isEmpty) return;
 
+    String availabilityLabel(bool? isAvailable) {
+      if (isAvailable == true) return 'متاح';
+      if (isAvailable == false) return 'غير متاح';
+      return 'غير مفحوص';
+    }
+
     final StringBuffer buffer = StringBuffer();
     if (list.length == 1) {
       final c = list.first;
@@ -512,7 +735,13 @@ class CardsProvider extends ChangeNotifier {
       buffer.writeln('رقم الكرت : ${c.cardNumber}');
       buffer.writeln('رابط تسجيل الدخول : ${c.loginUrl}');
       buffer.writeln('وقت وتاريخ الاصطياد : ${c.foundAt}');
-      buffer.writeln('حالة التوافر : ${c.isAvailable ? 'متاح' : 'غير متاح'}');
+      buffer.writeln('حالة التوافر : ${availabilityLabel(c.isAvailable)}');
+      if (c.wifiName.isNotEmpty) {
+        buffer.writeln('اسم الشبكة : ${c.wifiName}');
+      }
+      if (c.autoNotes.isNotEmpty) {
+        buffer.writeln('معلومات الكرت : ${c.autoNotes}');
+      }
       if (c.notes.isNotEmpty) {
         buffer.writeln('ملاحظات : ${c.notes}');
       }
@@ -524,7 +753,13 @@ class CardsProvider extends ChangeNotifier {
         buffer.writeln('رقم الكرت : ${c.cardNumber}');
         buffer.writeln('رابط تسجيل الدخول : ${c.loginUrl}');
         buffer.writeln('وقت وتاريخ الاصطياد : ${c.foundAt}');
-        buffer.writeln('حالة التوافر : ${c.isAvailable ? 'متاح' : 'غير متاح'}');
+        buffer.writeln('حالة التوافر : ${availabilityLabel(c.isAvailable)}');
+        if (c.wifiName.isNotEmpty) {
+          buffer.writeln('اسم الشبكة : ${c.wifiName}');
+        }
+        if (c.autoNotes.isNotEmpty) {
+          buffer.writeln('معلومات الكرت : ${c.autoNotes}');
+        }
         if (c.notes.isNotEmpty) {
           buffer.writeln('ملاحظات : ${c.notes}');
         }
@@ -542,53 +777,190 @@ class CardsProvider extends ChangeNotifier {
 
   // ==================== فحص توفر وصلاحية الكروت ====================
 
-  bool _isLegacyAvailabilityNote(String notes) {
+  bool _isLegacyAutoNote(String notes) {
     final trimmed = notes.trim();
     return trimmed == 'متاح وصالح ✓' ||
         trimmed == 'غير متاح ❌' ||
+        trimmed == 'متصل حالياً ✓' ||
+        trimmed == 'تم الاتصال تلقائياً ✓' ||
+        trimmed == 'تم تسجيل الخروج 🚪' ||
+        trimmed == 'منتهي/غير متاح (تخطي تلقائي) ❌' ||
         trimmed.startsWith('تعذر الفحص');
   }
 
-  /// إيقاف فحص التوافر التتابعي بأمان
+  void _finalizeBatchStateIfCurrent(int runId) {
+    if (runId != _batchRunId) return;
+    _batchStopWatchdog?.cancel();
+    _batchStopWatchdog = null;
+    _availabilityEngine = null;
+    _isCheckingBatch = false;
+    _isStoppingBatch = false;
+    _batchCheckStatus = '';
+    _batchCheckedCount = 0;
+    _batchTotalCount = 0;
+    _currentlyCheckingCardId = null;
+    _cardCheckStates.clear();
+    NativeBridge.stopForegroundService();
+    notifyListeners();
+  }
+
+  /// إيقاف فحص التوافر التتابعي بأمان مع قاطع أمان فوري يمنع التعلّق
   void stopBatchAvailabilityCheck() {
     if (!_isCheckingBatch) return;
-    _batchCheckStatus = 'جاري إيقاف فحص التوافر بأمان... ⏳';
+    final wasAlreadyStopping = _isStoppingBatch;
+    _isStoppingBatch = true;
+    _batchCheckStatus = wasAlreadyStopping
+        ? 'جاري فرض إيقاف فحص التوافر فوراً... 🛑'
+        : 'جاري إيقاف فحص التوافر بأمان... ⏳';
     notifyListeners();
-    _availabilityEngine?.stop();
+
+    final engine = _availabilityEngine;
+    engine?.stop(force: wasAlreadyStopping);
+
+    final activeRunId = _batchRunId;
+    _batchStopWatchdog?.cancel();
+    if (wasAlreadyStopping) {
+      _batchRunId++;
+      _availabilityEngine = null;
+      _isCheckingBatch = false;
+      _isStoppingBatch = false;
+      _batchCheckStatus = '';
+      _batchCheckedCount = 0;
+      _batchTotalCount = 0;
+      _currentlyCheckingCardId = null;
+      _cardCheckStates.clear();
+      NativeBridge.stopForegroundService();
+      notifyListeners();
+      loadCards();
+      return;
+    }
+
+    _batchStopWatchdog = Timer(const Duration(milliseconds: 1600), () {
+      if (_isCheckingBatch && activeRunId == _batchRunId) {
+        _availabilityEngine?.stop(force: true);
+        _batchRunId++;
+        _availabilityEngine = null;
+        _isCheckingBatch = false;
+        _isStoppingBatch = false;
+        _batchCheckStatus = '';
+        _batchCheckedCount = 0;
+        _batchTotalCount = 0;
+        _currentlyCheckingCardId = null;
+        _cardCheckStates.clear();
+        NativeBridge.stopForegroundService();
+        notifyListeners();
+        loadCards();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _batchStopWatchdog?.cancel();
+    super.dispose();
   }
 
   /// فحص توفر كرت مفرد باستخدام نفس آلية المحرك (تسجيل دخول ثم خروج وتطهير الجلسة)
-  Future<bool?> checkSingleCardAvailability(
+  Future<BatchAvailabilitySummary> checkSingleCardAvailability(
     CardModel card,
     SettingsModel config, {
     void Function(String logMsg)? onLog,
     HunterEngine? customEngine,
+    String? currentWifiOverride,
   }) async {
-    final results = await checkBatchAvailability(
+    return checkBatchAvailability(
       [card],
       config,
       onLog: onLog,
       customEngine: customEngine,
+      currentWifiOverride: currentWifiOverride,
     );
-    return results[card.cardNumber];
+  }
+
+  bool _isSameWifi(String cardWifi, String currentWifi) {
+    final cw = cardWifi.trim().toLowerCase();
+    final cur = currentWifi.trim().toLowerCase();
+    if (cw.isEmpty) return true;
+    if (cur.isEmpty) return false;
+    return cw == cur;
   }
 
   /// فحص دفعة من الكروت المحددة بشكل تتابعي عبر آلة الحالة في HunterEngine
-  Future<Map<String, bool>> checkBatchAvailability(
+  /// مع التحقق من تطابق اسم الشبكة وتخطي الكروت المختلفة وإرجاع ملخص تفصيلي كامل.
+  Future<BatchAvailabilitySummary> checkBatchAvailability(
     List<CardModel> targetCards,
     SettingsModel config, {
     void Function(String logMsg)? onLog,
     HunterEngine? customEngine,
+    String? currentWifiOverride,
   }) async {
-    if (targetCards.isEmpty || _isCheckingBatch) return {};
+    if (targetCards.isEmpty || _isCheckingBatch) {
+      return BatchAvailabilitySummary(
+        currentWifiSsid: _currentWifiSsid,
+        wasStopped: false,
+        items: const [],
+      );
+    }
+
+    final effectiveWifi = (currentWifiOverride ?? await refreshCurrentWifiSsid()).trim();
+
+    // فصل الكروت المتطابقة مع الشبكة الحالية (أو التي بلا اسم شبكة) عن الكروت المختلفة
+    final eligibleCards = <CardModel>[];
+    final summaryByNumber = <String, AvailabilityCheckItemSummary>{};
+
+    for (final card in targetCards) {
+      if (!_isSameWifi(card.wifiName, effectiveWifi)) {
+        final curLabel =
+            effectiveWifi.isNotEmpty ? effectiveWifi : 'غير متصل بواي فاي';
+        final detail =
+            'تم التخطي — شبكة الكرت (${card.wifiName}) تختلف عن الشبكة الحالية ($curLabel)';
+        summaryByNumber[card.cardNumber] = AvailabilityCheckItemSummary(
+          cardId: card.id,
+          cardNumber: card.cardNumber,
+          cardWifiName: card.wifiName,
+          status: AvailabilityCheckItemStatus.skippedNetworkMismatch,
+          detail: detail,
+        );
+        onLog?.call('⏭️ [تخطي اختلاف الشبكة]: الكرت ${card.cardNumber} — $detail');
+      } else {
+        eligibleCards.add(card);
+      }
+    }
+
+    if (eligibleCards.isEmpty) {
+      final items = targetCards
+          .map(
+            (c) =>
+                summaryByNumber[c.cardNumber] ??
+                AvailabilityCheckItemSummary(
+                  cardId: c.id,
+                  cardNumber: c.cardNumber,
+                  cardWifiName: c.wifiName,
+                  status: AvailabilityCheckItemStatus.notChecked,
+                ),
+          )
+          .toList();
+      return BatchAvailabilitySummary(
+        currentWifiSsid: effectiveWifi,
+        wasStopped: false,
+        items: items,
+      );
+    }
+
+    _batchStopWatchdog?.cancel();
+    _batchRunId++;
+    final runId = _batchRunId;
+    bool stoppedManually = false;
 
     _isCheckingBatch = true;
+    _isStoppingBatch = false;
     _batchCheckedCount = 0;
-    _batchTotalCount = targetCards.length;
-    _batchCheckStatus = 'جاري تهيئة فحص توافر (${targetCards.length}) كرت...';
+    _batchTotalCount = eligibleCards.length;
+    _batchCheckStatus =
+        'جاري تهيئة فحص توافر (${eligibleCards.length}) كرت...';
     _currentlyCheckingCardId = null;
     _cardCheckStates.clear();
-    for (final c in targetCards) {
+    for (final c in eligibleCards) {
       if (c.id != null) {
         _cardCheckStates[c.id!] = CardAvailabilityCheckState.pending;
       }
@@ -596,22 +968,41 @@ class CardsProvider extends ChangeNotifier {
     notifyListeners();
 
     final cardByNumber = <String, CardModel>{
-      for (final c in targetCards) c.cardNumber: c,
+      for (final c in eligibleCards) c.cardNumber: c,
     };
+
+    // تشغيل خدمة الخلفية لحجز WakeLock و WifiLock مع إبقاء الشاشة حرة للانطفاء
+    if (customEngine == null) {
+      await NativeBridge.startForegroundService(
+        title: 'Network Hunter • فحص توافر الكروت 🔍',
+        body: 'جاري فحص (0/${eligibleCards.length}) كرت...',
+        subText: effectiveWifi.isNotEmpty
+            ? 'الشبكة: $effectiveWifi'
+            : 'يعمل في الخلفية بأمان',
+      );
+    }
 
     final engine = customEngine ??
         HunterEngine(
           db: _db,
           enforceQuota: false,
           onLog: onLog,
+          onFinished: () {
+            if (_isStoppingBatch && runId == _batchRunId) {
+              stoppedManually = true;
+              _finalizeBatchStateIfCurrent(runId);
+              loadCards();
+            }
+          },
         );
     _availabilityEngine = engine;
 
     try {
-      return await engine.checkCardsAvailability(
-        cardNumbers: targetCards.map((c) => c.cardNumber).toList(),
+      await engine.checkCardsAvailability(
+        cardNumbers: eligibleCards.map((c) => c.cardNumber).toList(),
         config: config,
         onCardStart: (index, total, cardNumber) async {
+          if (runId != _batchRunId) return;
           final target = cardByNumber[cardNumber];
           _currentlyCheckingCardId = target?.id;
           if (target?.id != null) {
@@ -619,79 +1010,170 @@ class CardsProvider extends ChangeNotifier {
           }
           _batchCheckStatus =
               'جاري فحص الكرت (${index + 1}/$total): $cardNumber...';
+          if (customEngine == null) {
+            NativeBridge.updateForegroundNotification(
+              title: 'Network Hunter • فحص توافر الكروت 🔍',
+              body: 'جاري فحص (${index + 1}/$total): $cardNumber',
+              subText: 'تم فحص $_batchCheckedCount من $total',
+            );
+          }
           notifyListeners();
         },
-        onCardResult: (cardNumber, isAvailable) async {
+        onCardDetailedResult: (cardNumber, isAvailable, snapshot) async {
+          if (runId != _batchRunId) return;
           final target = cardByNumber[cardNumber];
+          String? nextAutoNotes;
+          String? assignedWifi;
+          if (isAvailable && snapshot != null && snapshot.hasAny) {
+            nextAutoNotes = snapshot.formatSummary();
+          }
+          // إذا كان الكرت بلا اسم شبكة ونجح فحصه، نحفظ عليه اسم الشبكة الحالية تلقائياً
+          if (isAvailable &&
+              target != null &&
+              target.wifiName.trim().isEmpty &&
+              effectiveWifi.isNotEmpty) {
+            assignedWifi = effectiveWifi;
+          }
+
           if (target?.id != null) {
             _cardCheckStates[target!.id!] = isAvailable
                 ? CardAvailabilityCheckState.available
                 : CardAvailabilityCheckState.unavailable;
-            await _db.setCardAvailability(target.id!, isAvailable);
-            if (_isLegacyAvailabilityNote(target.notes)) {
-              await _db.updateCardNotes(target.id!, '');
-            }
+
+            await _db.setCardAvailabilityAndAutoNotes(
+              target.id!,
+              isAvailable: isAvailable,
+              autoNotes: nextAutoNotes,
+              wifiName: assignedWifi,
+            );
+
             final idx = _cards.indexWhere((c) => c.id == target.id);
             if (idx >= 0) {
               _cards[idx] = _cards[idx].copyWith(
                 isAvailable: isAvailable,
-                notes: _isLegacyAvailabilityNote(_cards[idx].notes)
-                    ? ''
-                    : _cards[idx].notes,
+                autoNotes: nextAutoNotes ?? _cards[idx].autoNotes,
+                wifiName: assignedWifi ?? _cards[idx].wifiName,
               );
             }
           }
+
+          summaryByNumber[cardNumber] = AvailabilityCheckItemSummary(
+            cardId: target?.id,
+            cardNumber: cardNumber,
+            cardWifiName: assignedWifi ?? target?.wifiName ?? '',
+            status: isAvailable
+                ? AvailabilityCheckItemStatus.available
+                : AvailabilityCheckItemStatus.unavailable,
+            detail: isAvailable
+                ? (nextAutoNotes ?? 'متاح وصالح للاستخدام')
+                : 'غير متاح أو منتهي الصلاحية',
+          );
+
           _batchCheckedCount++;
           notifyListeners();
         },
       );
+      if (_isStoppingBatch || runId != _batchRunId) {
+        stoppedManually = true;
+      }
     } finally {
-      _availabilityEngine = null;
-      _isCheckingBatch = false;
-      _batchCheckStatus = '';
-      _batchCheckedCount = 0;
-      _batchTotalCount = 0;
-      _currentlyCheckingCardId = null;
-      _cardCheckStates.clear();
-      await loadCards();
+      if (runId == _batchRunId) {
+        _finalizeBatchStateIfCurrent(runId);
+        await loadCards();
+      } else {
+        stoppedManually = true;
+        if (customEngine == null) {
+          await NativeBridge.stopForegroundService();
+        }
+      }
     }
+
+    final finalItems = targetCards.map((c) {
+      return summaryByNumber[c.cardNumber] ??
+          AvailabilityCheckItemSummary(
+            cardId: c.id,
+            cardNumber: c.cardNumber,
+            cardWifiName: c.wifiName,
+            status: AvailabilityCheckItemStatus.notChecked,
+            detail: 'لم يُفحص (تم إيقاف الفحص قبل الوصول إليه)',
+          );
+    }).toList();
+
+    return BatchAvailabilitySummary(
+      currentWifiSsid: effectiveWifi,
+      wasStopped: stoppedManually ||
+          finalItems.any(
+            (i) => i.status == AvailabilityCheckItemStatus.notChecked,
+          ),
+      items: finalItems,
+    );
   }
 
-  /// الاتصال وتسجيل الدخول بالكرت الآن (وإبقاء الجلسة نشطة للتصفح)
-  Future<bool> loginAndConnectWithCard(
+  /// الاتصال وتسجيل الدخول بالكرت الآن (مع تحقق فعلي ثلاثي النتائج: نجاح / رفض / خطأ شبكة)
+  Future<PortalLoginResult> loginAndConnectWithCard(
     CardModel card,
     SettingsModel config, {
     bool isAutoLogin = false,
     Dio? customDio,
+    HunterBrowserController? customBrowser,
+    String? currentWifiOverride,
   }) async {
-    final isSuccess = await _portalSession.loginWithCard(
+    final result = await _portalSession.loginWithCardDetailed(
       cardNumber: card.cardNumber,
       config: config,
       customDio: customDio,
+      customBrowser: customBrowser,
     );
 
-    if (isSuccess) {
+    if (result.isSuccess) {
       if (card.id != null) {
+        final effectiveWifi =
+            (currentWifiOverride ?? _currentWifiSsid).trim();
+        final assignedWifi =
+            card.wifiName.trim().isEmpty && effectiveWifi.isNotEmpty
+                ? effectiveWifi
+                : null;
+        final baseNote =
+            isAutoLogin ? 'تم الاتصال تلقائياً ✓' : 'متصل حالياً ✓';
+        final snapText = result.portalSnapshot?.formatSummary() ?? '';
+        final fullAutoNote =
+            snapText.isNotEmpty ? '$baseNote • $snapText' : baseNote;
+
         await _db.setCardUsedStatus(card.id!, true);
-        await _db.updateCardNotes(
+        await _db.setCardAvailabilityAndAutoNotes(
           card.id!,
-          isAutoLogin ? 'تم الاتصال تلقائياً ✓' : 'متصل حالياً ✓',
+          isAvailable: true,
+          autoNotes: fullAutoNote,
+          wifiName: assignedWifi,
         );
       }
       await loadCards();
-      return true;
-    } else {
+      return result;
+    }
+
+    if (result.isRejected) {
       if (card.id != null) {
         if (isAutoLogin) {
           await _db.setCardUsedStatus(card.id!, true);
-          await _db.updateCardNotes(card.id!, 'منتهي/غير متاح (تخطي تلقائي) ❌');
+          await _db.setCardAvailabilityAndAutoNotes(
+            card.id!,
+            isAvailable: false,
+            autoNotes: 'منتهي/غير متاح (تخطي تلقائي) ❌',
+          );
         } else {
-          await _db.updateCardNotes(card.id!, 'غير متاح ❌');
+          await _db.setCardAvailabilityAndAutoNotes(
+            card.id!,
+            isAvailable: false,
+            autoNotes: 'غير متاح ❌',
+          );
         }
       }
       await loadCards();
-      return false;
+      return result;
     }
+
+    // في حالة خطأ الشبكة أو عدم استلام رد قطعي: لا يتم المساس بحالة الكرت إطلاقاً!
+    return result;
   }
 
   /// فحص ما إذا كانت الشبكة الحالية تطلب تسجيل دخول (انتهاء الرصيد أو تسجيل الخروج)
@@ -708,23 +1190,56 @@ class CardsProvider extends ChangeNotifier {
   }
 
   /// تنفيذ الاتصال التلقائي بالسحب المتسلسل من رتل الكروت المصطادة غير المستخدمة
-  /// يعمل فقط إذا:
-  /// 1. الميزة مفعلة في الإعدادات (config.autoLoginWithHuntedCards == true)
-  /// 2. محرك الفحص والاصطياد متوقف تماماً (!isEngineRunning)
-  /// 3. توجد كروت مصطادة غير مستخدمة (unusedQueue.isNotEmpty)
+  /// مع التحقق من اتصال الواي فاي وتطابق اسم الشبكة وتجاوز الكروت المختلفة.
   Future<String?> triggerAutoLoginIfNeeded({
     required SettingsModel config,
     required bool isEngineRunning,
     bool forceAttempt = false,
     Dio? customDio,
+    HunterBrowserController? customBrowser,
+    String? currentWifiOverride,
     void Function(String logMsg)? onLog,
   }) async {
-    // التحقق الصارم من الشروط الثلاثة
+    // التحقق الصارم من الشروط الأساسية
     if (!config.autoLoginWithHuntedCards) return null;
     if (isEngineRunning) return null;
     final queue = unusedQueue;
     if (queue.isEmpty) return null;
     if (_isAutoLoggingIn) return null;
+
+    // 1. التحقق من أن الجهاز متصل بشبكة واي فاي (إذا كان الواي فاي مغلقاً أو غير متصل، نتوقف فوراً)
+    final currentSsid =
+        (currentWifiOverride ?? await refreshCurrentWifiSsid()).trim();
+    if (currentSsid.isEmpty) {
+      _autoLoginStatus = 'توقف الاتصال التلقائي: الواي فاي مغلق أو غير متصل بشبكة';
+      onLog?.call(
+        '⏸ [الاتصال التلقائي]: الواي فاي مغلق أو الجهاز غير متصل بأي شبكة — إيقاف الاتصال التلقائي.',
+      );
+      notifyListeners();
+      return null;
+    }
+
+    // 2. فلترة رتل الكروت لتجاوز أي كرت يختلف اسم شبكته عن الشبكة الحالية
+    final eligibleQueue = <CardModel>[];
+    for (final card in queue) {
+      if (_isSameWifi(card.wifiName, currentSsid)) {
+        eligibleQueue.add(card);
+      } else {
+        onLog?.call(
+          '⏭️ [الاتصال التلقائي]: تجاوز الكرت (${card.cardNumber}) لأن شبكته (${card.wifiName}) تختلف عن الشبكة الحالية ($currentSsid).',
+        );
+      }
+    }
+
+    if (eligibleQueue.isEmpty) {
+      _autoLoginStatus =
+          'لا توجد كروت غير مستخدمة مطابقة للشبكة الحالية ($currentSsid)';
+      onLog?.call(
+        'ℹ️ [الاتصال التلقائي]: لا توجد كروت غير مستخدمة تابعة للشبكة الحالية ($currentSsid).',
+      );
+      notifyListeners();
+      return null;
+    }
 
     _isAutoLoggingIn = true;
     notifyListeners();
@@ -741,14 +1256,24 @@ class CardsProvider extends ChangeNotifier {
       }
 
       onLog?.call(
-        '🔌 [الاتصال التلقائي]: تم رصد حاجة الشبكة لتسجيل الدخول — بدء الاتصال حسب ترتيب الأولوية (${queue.length} كرت متاح)...',
+        '🔌 [الاتصال التلقائي]: تم رصد حاجة الشبكة ($currentSsid) لتسجيل الدخول — بدء الاتصال حسب ترتيب الأولوية (${eligibleQueue.length} كرت مطابق)...',
       );
 
-      for (int i = 0; i < queue.length; i++) {
-        // إذا بدأ المستخدم الفحص والاصطياد أثناء المحاولة، نتوقف فوراً
+      for (int i = 0; i < eligibleQueue.length; i++) {
         if (!config.autoLoginWithHuntedCards) break;
 
-        final card = queue[i];
+        // إعادة التحقق من بقاء الاتصال بالواي فاي قبل كل محاولة
+        final liveSsid =
+            (currentWifiOverride ?? await refreshCurrentWifiSsid()).trim();
+        if (liveSsid.isEmpty) {
+          _autoLoginStatus = 'توقف الاتصال التلقائي لانقطاع الواي فاي';
+          onLog?.call(
+            '⏸ [الاتصال التلقائي]: تم فصل الواي فاي — إيقاف المحاولات فوراً.',
+          );
+          break;
+        }
+
+        final card = eligibleQueue[i];
         _autoLoginStatus =
             'جاري الاتصال التلقائي بالكرت #${i + 1}: ${card.cardNumber}...';
         notifyListeners();
@@ -757,14 +1282,16 @@ class CardsProvider extends ChangeNotifier {
           '  🔄 محاولة الاتصال التلقائي بالكرت #${i + 1}: ${card.cardNumber}...',
         );
 
-        final connected = await loginAndConnectWithCard(
+        final loginResult = await loginAndConnectWithCard(
           card,
           config,
           isAutoLogin: true,
           customDio: customDio,
+          customBrowser: customBrowser,
+          currentWifiOverride: liveSsid,
         );
 
-        if (connected) {
+        if (loginResult.isSuccess) {
           _lastAutoConnectedCard = card.cardNumber;
           _autoLoginStatus = 'تم الاتصال تلقائياً بالكرت: ${card.cardNumber} ✓';
           onLog?.call(
@@ -780,14 +1307,22 @@ class CardsProvider extends ChangeNotifier {
             playSound: false,
           );
           return card.cardNumber;
+        } else if (loginResult.isNetworkError) {
+          _autoLoginStatus = 'توقف الاتصال التلقائي: ${loginResult.message}';
+          onLog?.call(
+            '  ⚠️ [الاتصال التلقائي]: ${loginResult.message} — التوقف دون تغيير حالة الكرت (${card.cardNumber}).',
+          );
+          break;
         } else {
           onLog?.call(
-            '  ❌ فشل الكرت (${card.cardNumber}) (منتهي أو غير صالح) — الانتقال للكرت التالي في قائمة الأولوية...',
+            '  ❌ فشل الكرت (${card.cardNumber}) (${loginResult.message}) — الانتقال للكرت التالي في قائمة الأولوية...',
           );
         }
       }
 
-      _autoLoginStatus = 'تعذر الاتصال: لم ينجح أي كرت من القائمة';
+      if (_autoLoginStatus.startsWith('جاري الاتصال')) {
+        _autoLoginStatus = 'تعذر الاتصال: لم ينجح أي كرت من القائمة';
+      }
       return null;
     } finally {
       _isAutoLoggingIn = false;
@@ -812,12 +1347,12 @@ class CardsProvider extends ChangeNotifier {
 
       await _portalSession.logoutAndPurgeSession(config, customDio: customDio);
 
-      // تحديث ملاحظات الكروت التي كانت تحمل حالة "متصل حالياً"
+      // تحديث الملاحظات التلقائية للكروت التي كانت تحمل حالة "متصل حالياً" (دون المساس بملاحظات المستخدم)
       for (final c in _cards) {
         if (c.id != null &&
-            (c.notes.contains('متصل حالياً') ||
-                c.notes.contains('تم الاتصال تلقائياً'))) {
-          await _db.updateCardNotes(c.id!, 'تم تسجيل الخروج 🚪');
+            (c.autoNotes.contains('متصل حالياً') ||
+                c.autoNotes.contains('تم الاتصال تلقائياً'))) {
+          await _db.updateCardAutoNotes(c.id!, 'تم تسجيل الخروج 🚪');
         }
       }
       _lastAutoConnectedCard = null;

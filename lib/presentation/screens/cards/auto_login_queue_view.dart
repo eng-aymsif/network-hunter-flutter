@@ -350,13 +350,40 @@ class AutoLoginQueueView extends StatelessWidget {
                         ),
                         subtitle: Padding(
                           padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            'تاريخ الاصطياد: ${card.foundAt}'
-                            '${card.notes.isNotEmpty ? ' • ${card.notes}' : ''}',
-                            style: const TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 11,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'تاريخ الاصطياد: ${card.foundAt}'
+                                '${card.wifiName.isNotEmpty ? ' • 📶 ${card.wifiName}' : ''}',
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 11,
+                                ),
+                              ),
+                              if (card.autoNotes.isNotEmpty)
+                                Text(
+                                  card.autoNotes,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 10.5,
+                                    color: AppColors.accent,
+                                  ),
+                                ),
+                              if (card.notes.isNotEmpty)
+                                Text(
+                                  'ملاحظة: ${card.notes}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 10.5,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         trailing: Row(
@@ -393,26 +420,31 @@ class AutoLoginQueueView extends StatelessWidget {
                                 size: 20,
                               ),
                               onPressed: () async {
-                                final ok =
+                                final loginRes =
                                     await cardsProv.loginAndConnectWithCard(
                                       card,
                                       settingsProv.settings,
                                       isAutoLogin: true,
                                     );
                                 if (!context.mounted) return;
+                                final bg = loginRes.isSuccess
+                                    ? AppColors.success
+                                    : (loginRes.isNetworkError
+                                        ? AppColors.warning
+                                        : AppColors.danger);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      ok
+                                      loginRes.isSuccess
                                           ? '🎉 تم الاتصال بالكرت ${card.cardNumber} وتحويله إلى مستخدم!'
-                                          : '❌ تعذر الاتصال بالكرت ${card.cardNumber}',
+                                          : (loginRes.isNetworkError
+                                              ? '⚠️ ${loginRes.message} (لم يتم تغيير حالة الكرت)'
+                                              : '❌ ${loginRes.message}'),
                                       style: const TextStyle(
                                         fontFamily: 'Cairo',
                                       ),
                                     ),
-                                    backgroundColor: ok
-                                        ? AppColors.success
-                                        : AppColors.danger,
+                                    backgroundColor: bg,
                                   ),
                                 );
                               },
