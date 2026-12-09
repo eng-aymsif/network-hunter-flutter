@@ -141,16 +141,21 @@ class CardsProvider extends ChangeNotifier {
     return _cards.where((c) => c.wifiName.trim().toLowerCase() == cur).length;
   }
 
-  List<CardModel> get cards {
+  List<CardModel> get cards => getFilteredCards(enableCardWifiName: true);
+
+  List<CardModel> getFilteredCards({required bool enableCardWifiName}) {
     Iterable<CardModel> filtered = _cards;
-    if (_onlyCurrentWifi && _currentWifiSsid.trim().isNotEmpty) {
-      final cur = _currentWifiSsid.trim().toLowerCase();
-      filtered = filtered.where((c) => c.wifiName.trim().toLowerCase() == cur);
-    } else if (_selectedWifiFilter != null &&
-        _selectedWifiFilter!.trim().isNotEmpty) {
-      final target = _selectedWifiFilter!.trim().toLowerCase();
-      filtered =
-          filtered.where((c) => c.wifiName.trim().toLowerCase() == target);
+    if (enableCardWifiName) {
+      if (_onlyCurrentWifi && _currentWifiSsid.trim().isNotEmpty) {
+        final cur = _currentWifiSsid.trim().toLowerCase();
+        filtered =
+            filtered.where((c) => c.wifiName.trim().toLowerCase() == cur);
+      } else if (_selectedWifiFilter != null &&
+          _selectedWifiFilter!.trim().isNotEmpty) {
+        final target = _selectedWifiFilter!.trim().toLowerCase();
+        filtered =
+            filtered.where((c) => c.wifiName.trim().toLowerCase() == target);
+      }
     }
     switch (_activeFilter) {
       case CardFilterType.all:
@@ -171,11 +176,18 @@ class CardsProvider extends ChangeNotifier {
       filtered = filtered.where(
         (c) =>
             c.cardNumber.toLowerCase().contains(q) ||
-            c.wifiName.toLowerCase().contains(q) ||
+            (enableCardWifiName && c.wifiName.toLowerCase().contains(q)) ||
             c.notes.toLowerCase().contains(q),
       );
     }
-    return filtered.toList();
+    final result = filtered.toList();
+    // تثبيت الكرت المتصل حالياً ("متصل الآن ●") في صدارة القائمة تلقائياً
+    final activeIdx = result.indexWhere((c) => c.isCurrentlyConnected);
+    if (activeIdx > 0) {
+      final activeCard = result.removeAt(activeIdx);
+      result.insert(0, activeCard);
+    }
+    return result;
   }
 
   /// قائمة الكروت غير المستخدمة مرتبة تصاعدياً حسب أولوية الاتصال التلقائي
@@ -741,7 +753,10 @@ class CardsProvider extends ChangeNotifier {
 
   // ==================== مشاركة نصية منسقة بدقة ====================
 
-  Future<void> shareFormattedCards({List<CardModel>? targetList}) async {
+  Future<void> shareFormattedCards({
+    List<CardModel>? targetList,
+    bool includeWifiName = false,
+  }) async {
     final list = targetList ??
         (_selectedIds.isNotEmpty
             ? _cards.where((c) => _selectedIds.contains(c.id)).toList()
@@ -763,7 +778,7 @@ class CardsProvider extends ChangeNotifier {
       buffer.writeln('رابط تسجيل الدخول : ${c.loginUrl}');
       buffer.writeln('وقت وتاريخ الاصطياد : ${c.foundAt}');
       buffer.writeln('حالة التوافر : ${availabilityLabel(c.isAvailable)}');
-      if (c.wifiName.isNotEmpty) {
+      if (includeWifiName && c.wifiName.isNotEmpty) {
         buffer.writeln('اسم الشبكة : ${c.wifiName}');
       }
       if (c.autoNotes.isNotEmpty) {
@@ -781,7 +796,7 @@ class CardsProvider extends ChangeNotifier {
         buffer.writeln('رابط تسجيل الدخول : ${c.loginUrl}');
         buffer.writeln('وقت وتاريخ الاصطياد : ${c.foundAt}');
         buffer.writeln('حالة التوافر : ${availabilityLabel(c.isAvailable)}');
-        if (c.wifiName.isNotEmpty) {
+        if (includeWifiName && c.wifiName.isNotEmpty) {
           buffer.writeln('اسم الشبكة : ${c.wifiName}');
         }
         if (c.autoNotes.isNotEmpty) {
@@ -929,14 +944,17 @@ class CardsProvider extends ChangeNotifier {
       );
     }
 
-    final effectiveWifi = (currentWifiOverride ?? await refreshCurrentWifiSsid()).trim();
+    final useWifiMatching = config.enableCardWifiName;
+    final effectiveWifi = useWifiMatching
+        ? (currentWifiOverride ?? await refreshCurrentWifiSsid()).trim()
+        : '';
 
-    // فصل الكروت المتطابقة مع الشبكة الحالية (أو التي بلا اسم شبكة) عن الكروت المختلفة
+    // فصل الكروت المتطابقة مع الشبكة الحالية (أو التي بلا اسم شبكة) عن الكروت المختلفة فقط عند تفعيل ميزة اسم الشبكة
     final eligibleCards = <CardModel>[];
     final summaryByNumber = <String, AvailabilityCheckItemSummary>{};
 
     for (final card in targetCards) {
-      if (!_isSameWifi(card.wifiName, effectiveWifi)) {
+      if (useWifiMatching && !_isSameWifi(card.wifiName, effectiveWifi)) {
         final curLabel =
             effectiveWifi.isNotEmpty ? effectiveWifi : 'غير متصل بواي فاي';
         final detail =
@@ -1054,8 +1072,9 @@ class CardsProvider extends ChangeNotifier {
           if (isAvailable && snapshot != null && snapshot.hasAny) {
             nextAutoNotes = snapshot.formatSummary();
           }
-          // إذا كان الكرت بلا اسم شبكة ونجح فحصه، نحفظ عليه اسم الشبكة الحالية تلقائياً
-          if (isAvailable &&
+          // إذا كان الكرت بلا اسم شبكة ونجح فحصه وميزة اسم الشبكة مفعلة، نحفظ عليه اسم الشبكة الحالية تلقائياً
+          if (useWifiMatching &&
+              isAvailable &&
               target != null &&
               target.wifiName.trim().isEmpty &&
               effectiveWifi.isNotEmpty) {
@@ -1156,20 +1175,19 @@ class CardsProvider extends ChangeNotifier {
       if (card.id != null) {
         final effectiveWifi =
             (currentWifiOverride ?? _currentWifiSsid).trim();
-        final assignedWifi =
-            card.wifiName.trim().isEmpty && effectiveWifi.isNotEmpty
-                ? effectiveWifi
-                : null;
+        final assignedWifi = config.enableCardWifiName &&
+                card.wifiName.trim().isEmpty &&
+                effectiveWifi.isNotEmpty
+            ? effectiveWifi
+            : null;
         final baseNote =
             isAutoLogin ? 'تم الاتصال تلقائياً ✓' : 'متصل حالياً ✓';
         final snapText = result.portalSnapshot?.formatSummary() ?? '';
         final fullAutoNote =
             snapText.isNotEmpty ? '$baseNote • $snapText' : baseNote;
 
-        await _db.setCardUsedStatus(card.id!, true);
-        await _db.setCardAvailabilityAndAutoNotes(
+        await _db.setActiveConnectedCard(
           card.id!,
-          isAvailable: true,
           autoNotes: fullAutoNote,
           wifiName: assignedWifi,
         );
@@ -1261,19 +1279,23 @@ class CardsProvider extends ChangeNotifier {
       );
     }
 
-    // 2. فلترة رتل الكروت لتجاوز أي كرت يختلف اسم شبكته عن الشبكة الحالية
+    // 2. فلترة رتل الكروت لتجاوز أي كرت يختلف اسم شبكته عن الشبكة الحالية (فقط عند تفعيل ميزة اسم الشبكة)
     final eligibleQueue = <CardModel>[];
-    for (final card in queue) {
-      if (_isSameWifi(card.wifiName, currentSsid)) {
-        eligibleQueue.add(card);
-      } else {
-        final curLabel = currentSsid.isNotEmpty
-            ? currentSsid
-            : 'غير مقروءة (فعّل GPS)';
-        onLog?.call(
-          '⏭️ [الاتصال التلقائي]: تجاوز الكرت (${card.cardNumber}) لأن شبكته (${card.wifiName}) تختلف عن الشبكة الحالية ($curLabel).',
-        );
+    if (config.enableCardWifiName) {
+      for (final card in queue) {
+        if (_isSameWifi(card.wifiName, currentSsid)) {
+          eligibleQueue.add(card);
+        } else {
+          final curLabel = currentSsid.isNotEmpty
+              ? currentSsid
+              : 'غير مقروءة (فعّل GPS)';
+          onLog?.call(
+            '⏭️ [الاتصال التلقائي]: تجاوز الكرت (${card.cardNumber}) لأن شبكته (${card.wifiName}) تختلف عن الشبكة الحالية ($curLabel).',
+          );
+        }
       }
+    } else {
+      eligibleQueue.addAll(queue);
     }
 
     if (eligibleQueue.isEmpty) {
@@ -1399,10 +1421,12 @@ class CardsProvider extends ChangeNotifier {
 
       await _portalSession.logoutAndPurgeSession(config, customDio: customDio);
 
-      // تحديث الملاحظات التلقائية للكروت التي كانت تحمل حالة "متصل حالياً" (دون المساس بملاحظات المستخدم)
+      // تحويل الكرت المتصل حالياً إلى "مستخدم" وتحديث ملاحظته التلقائية (دون المساس بملاحظات المستخدم)
+      await _db.setActiveConnectedCard(null);
       for (final c in _cards) {
         if (c.id != null &&
-            (c.autoNotes.contains('متصل حالياً') ||
+            (c.isCurrentlyConnected ||
+                c.autoNotes.contains('متصل حالياً') ||
                 c.autoNotes.contains('تم الاتصال تلقائياً'))) {
           await _db.updateCardAutoNotes(c.id!, 'تم تسجيل الخروج 🚪');
         }
