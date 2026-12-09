@@ -71,6 +71,7 @@ class SettingsExcelCodec {
     'ERROR_VIBRATION_ENABLED': 'تفعيل الاهتزاز عند الخطأ (1/0)',
     'ENABLE_CARD_NOTES': 'تمكين ملاحظات الكرت (1/0)',
     'ENABLE_EXCEL_IMPORT_EXPORT': 'تمكين استيراد وتصدير الكروت عبر Excel (1/0)',
+    'ENABLE_CARD_WIFI_NAME': 'تمكين ربط الكروت باسم شبكة الواي فاي وفلترتها ومطابقتها (1/0)',
     'ENABLE_CONNECTION_SPEED': 'تفعيل تحديد سرعة الاستخدام عند الاتصال (1/0)',
     'CONNECTION_SPEED_VALUE': 'قيمة سرعة الاستخدام (مثل 256k/768k)',
     'SPEED_FIELD': 'اسم حقل سرعة الاستخدام في البوابة (الافتراضي speed)',

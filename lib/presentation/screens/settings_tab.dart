@@ -50,6 +50,7 @@ class _SettingsTabState extends State<SettingsTab> {
   bool _autoLoginWithHuntedCards = false;
   bool _enableCardNotes = false;
   bool _enableExcelImportExport = false;
+  bool _enableCardWifiName = false;
   bool _enableConnectionSpeed = false;
   bool _fastAvailabilityLogout = true;
   bool _skipDelayAfterSuccessInAvailability = true;
@@ -110,6 +111,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _autoLoginWithHuntedCards = s.autoLoginWithHuntedCards;
       _enableCardNotes = s.enableCardNotes;
       _enableExcelImportExport = s.enableExcelImportExport;
+      _enableCardWifiName = s.enableCardWifiName;
       _enableConnectionSpeed = s.enableConnectionSpeed;
       _fastAvailabilityLogout = s.fastAvailabilityLogout;
       _skipDelayAfterSuccessInAvailability =
@@ -1237,6 +1239,55 @@ class _SettingsTabState extends State<SettingsTab> {
                         settingsProv.saveSettings(updated);
                       },
                     ),
+                    const Divider(height: 12),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      activeColor: AppColors.primary,
+                      title: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'تمكين ربط الكروت باسم شبكة الواي فاي',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.help_outline,
+                              size: 19,
+                              color: AppColors.accent,
+                            ),
+                            tooltip: 'شرح الخاصية',
+                            onPressed: () => _showFieldHelpDialog(
+                              context: context,
+                              title: 'ربط الكروت باسم شبكة الواي فاي',
+                              description:
+                                  'يُظهر شريط الشبكة الحي واسم الشبكة داخل بطاقات الكروت، ويمكّن تغيير اسم الشبكة للكرت أو عدة كروت، والفلترة حسب الشبكة، ومطابقة الشبكة في فحص التوافر والاتصال التلقائي.',
+                              impact:
+                                  'عند تعطيله تختفي جميع عناصر وقيود اسم الشبكة من تبويب الكروت ليبقى بسيطاً وخفيفاً.',
+                              example:
+                                  'فعّله إذا كنت تستخدم التطبيق على عدة شبكات واي فاي مختلفة وتريد عزل كروت كل شبكة.',
+                            ),
+                          ),
+                        ],
+                      ),
+                      subtitle: const Text(
+                        'إظهار شريط الشبكة واسم الشبكة في البطاقات وتفعيل التعديل والفلترة ومطابقة الشبكة أثناء فحص التوافر والاتصال التلقائي.',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      value: _enableCardWifiName,
+                      onChanged: (val) {
+                        final v = val ?? false;
+                        setState(() => _enableCardWifiName = v);
+                        final updated = settingsProv.settings.copyWith(
+                          enableCardWifiName: v,
+                        );
+                        settingsProv.saveSettings(updated);
+                      },
+                    ),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -1633,6 +1684,7 @@ class _SettingsTabState extends State<SettingsTab> {
       autoLoginWithHuntedCards: _autoLoginWithHuntedCards,
       enableCardNotes: _enableCardNotes,
       enableExcelImportExport: _enableExcelImportExport,
+      enableCardWifiName: _enableCardWifiName,
       enableConnectionSpeed: _enableConnectionSpeed,
       connectionSpeedValue: _connectionSpeedCtrl.text.trim().isNotEmpty
           ? _connectionSpeedCtrl.text.trim()
@@ -1690,6 +1742,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _autoLoginWithHuntedCards = s.autoLoginWithHuntedCards;
       _enableCardNotes = s.enableCardNotes;
       _enableExcelImportExport = s.enableExcelImportExport;
+      _enableCardWifiName = s.enableCardWifiName;
       _enableConnectionSpeed = s.enableConnectionSpeed;
       _fastAvailabilityLogout = s.fastAvailabilityLogout;
       _skipDelayAfterSuccessInAvailability =

@@ -34,6 +34,7 @@ class SettingsModel {
   final bool errorVibrationEnabled;
   final bool enableCardNotes;
   final bool enableExcelImportExport;
+  final bool enableCardWifiName;
   final bool enableConnectionSpeed;
   final String connectionSpeedValue;
   final String speedField;
@@ -82,6 +83,7 @@ class SettingsModel {
     this.errorVibrationEnabled = true,
     this.enableCardNotes = false,
     this.enableExcelImportExport = false,
+    this.enableCardWifiName = false,
     this.enableConnectionSpeed = false,
     this.connectionSpeedValue = defaultConnectionSpeed,
     this.speedField = defaultSpeedField,
@@ -127,6 +129,7 @@ class SettingsModel {
     bool? errorVibrationEnabled,
     bool? enableCardNotes,
     bool? enableExcelImportExport,
+    bool? enableCardWifiName,
     bool? enableConnectionSpeed,
     String? connectionSpeedValue,
     String? speedField,
@@ -180,6 +183,7 @@ class SettingsModel {
       enableCardNotes: enableCardNotes ?? this.enableCardNotes,
       enableExcelImportExport:
           enableExcelImportExport ?? this.enableExcelImportExport,
+      enableCardWifiName: enableCardWifiName ?? this.enableCardWifiName,
       enableConnectionSpeed:
           enableConnectionSpeed ?? this.enableConnectionSpeed,
       connectionSpeedValue: connectionSpeedValue ?? this.connectionSpeedValue,
@@ -232,6 +236,7 @@ class SettingsModel {
       'ERROR_VIBRATION_ENABLED': errorVibrationEnabled ? '1' : '0',
       'ENABLE_CARD_NOTES': enableCardNotes ? '1' : '0',
       'ENABLE_EXCEL_IMPORT_EXPORT': enableExcelImportExport ? '1' : '0',
+      'ENABLE_CARD_WIFI_NAME': enableCardWifiName ? '1' : '0',
       'ENABLE_CONNECTION_SPEED': enableConnectionSpeed ? '1' : '0',
       'CONNECTION_SPEED_VALUE': connectionSpeedValue,
       'SPEED_FIELD': speedField,
@@ -307,6 +312,7 @@ class SettingsModel {
       enableCardNotes: parseBool(map['ENABLE_CARD_NOTES'], false),
       enableExcelImportExport:
           parseBool(map['ENABLE_EXCEL_IMPORT_EXPORT'], false),
+      enableCardWifiName: parseBool(map['ENABLE_CARD_WIFI_NAME'], false),
       enableConnectionSpeed: parseBool(map['ENABLE_CONNECTION_SPEED'], false),
       connectionSpeedValue:
           map['CONNECTION_SPEED_VALUE']?.toString() ?? defaultConnectionSpeed,
