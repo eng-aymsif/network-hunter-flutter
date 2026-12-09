@@ -27,13 +27,14 @@ class CardModelAdapter extends TypeAdapter<CardModel> {
       isAvailable: fields[7] as bool?,
       autoNotes: fields[8] as String? ?? '',
       wifiName: fields[9] as String? ?? '',
+      isCurrentlyConnected: fields[10] as bool? ?? false,
     );
   }
 
   @override
   void write(BinaryWriter writer, CardModel obj) {
     writer
-      ..writeByte(10)
+      ..writeByte(11)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -53,7 +54,9 @@ class CardModelAdapter extends TypeAdapter<CardModel> {
       ..writeByte(8)
       ..write(obj.autoNotes)
       ..writeByte(9)
-      ..write(obj.wifiName);
+      ..write(obj.wifiName)
+      ..writeByte(10)
+      ..write(obj.isCurrentlyConnected);
   }
 
   @override

@@ -38,6 +38,17 @@ class DatabaseHelper implements HunterDatabase {
   Future<void> setCardUsedStatus(int cardId, bool isUsed) =>
       _hive.setCardUsedStatus(cardId, isUsed);
 
+  Future<void> setActiveConnectedCard(
+    int? cardId, {
+    String? autoNotes,
+    String? wifiName,
+  }) =>
+      _hive.setActiveConnectedCard(
+        cardId,
+        autoNotes: autoNotes,
+        wifiName: wifiName,
+      );
+
   Future<void> setCardAvailability(int cardId, bool? isAvailable) =>
       _hive.setCardAvailability(cardId, isAvailable);
 

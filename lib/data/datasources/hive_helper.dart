@@ -199,8 +199,14 @@ class HiveHelper implements HunterDatabase {
     final card = _foundCardsBox.get(cardId);
     if (card != null) {
       final newStatus = !card.isUsed;
-      // box.put() لتحديث حالة الكرت
-      await _foundCardsBox.put(cardId, card.copyWith(isUsed: newStatus));
+      // عند تبديل حالة الاستخدام يدوياً، يُلغى وسم "متصل الآن" إذا تحول لغير مستخدم
+      await _foundCardsBox.put(
+        cardId,
+        card.copyWith(
+          isUsed: newStatus,
+          isCurrentlyConnected: newStatus ? card.isCurrentlyConnected : false,
+        ),
+      );
       return newStatus;
     }
     return false;
@@ -210,7 +216,62 @@ class HiveHelper implements HunterDatabase {
     await _ensureInitialized();
     final card = _foundCardsBox.get(cardId);
     if (card != null) {
-      await _foundCardsBox.put(cardId, card.copyWith(isUsed: isUsed));
+      await _foundCardsBox.put(
+        cardId,
+        card.copyWith(
+          isUsed: isUsed,
+          isCurrentlyConnected: isUsed ? card.isCurrentlyConnected : false,
+        ),
+      );
+    }
+  }
+
+  /// تعيين كرت كـ «متصل الآن» ذرياً: يحول أي كرت كان متصلاً سابقاً إلى «مستخدم» فقط،
+  /// ويجعل الكرت المختار (إن وُجد) متصلاً حالياً ومستخدماً ومتاحاً.
+  Future<void> setActiveConnectedCard(
+    int? cardId, {
+    String? autoNotes,
+    String? wifiName,
+  }) async {
+    await _ensureInitialized();
+    for (final key in _foundCardsBox.keys) {
+      final existing = _foundCardsBox.get(key);
+      if (existing != null &&
+          existing.isCurrentlyConnected &&
+          key != cardId) {
+        final cleanedAuto = existing.autoNotes
+            .replaceFirst('متصل حالياً ✓ • ', '')
+            .replaceFirst('تم الاتصال تلقائياً ✓ • ', '')
+            .replaceFirst('متصل حالياً ✓', '')
+            .replaceFirst('تم الاتصال تلقائياً ✓', '')
+            .trim();
+        await _foundCardsBox.put(
+          key,
+          existing.copyWith(
+            isCurrentlyConnected: false,
+            isUsed: true,
+            autoNotes: cleanedAuto,
+          ),
+        );
+      }
+    }
+    if (cardId != null) {
+      final target = _foundCardsBox.get(cardId);
+      if (target != null) {
+        await _foundCardsBox.put(
+          cardId,
+          target.copyWith(
+            isCurrentlyConnected: true,
+            isUsed: true,
+            isAvailable: true,
+            autoNotes: autoNotes ?? target.autoNotes,
+            wifiName: wifiName ?? target.wifiName,
+          ),
+        );
+        if (wifiName != null && wifiName.trim().isNotEmpty) {
+          await recordKnownWifiSsid(wifiName.trim());
+        }
+      }
     }
   }
 

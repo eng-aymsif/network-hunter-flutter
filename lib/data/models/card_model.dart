@@ -36,6 +36,9 @@ class CardModel {
   @HiveField(9)
   final String wifiName;
 
+  @HiveField(10)
+  final bool isCurrentlyConnected;
+
   CardModel({
     this.id,
     required this.cardNumber,
@@ -47,6 +50,7 @@ class CardModel {
     this.isAvailable,
     this.autoNotes = '',
     this.wifiName = '',
+    this.isCurrentlyConnected = false,
   });
 
   CardModel copyWith({
@@ -60,6 +64,7 @@ class CardModel {
     Object? isAvailable = _unset,
     String? autoNotes,
     String? wifiName,
+    bool? isCurrentlyConnected,
   }) {
     return CardModel(
       id: id ?? this.id,
@@ -74,6 +79,7 @@ class CardModel {
           : isAvailable as bool?,
       autoNotes: autoNotes ?? this.autoNotes,
       wifiName: wifiName ?? this.wifiName,
+      isCurrentlyConnected: isCurrentlyConnected ?? this.isCurrentlyConnected,
     );
   }
 
@@ -89,6 +95,7 @@ class CardModel {
       'is_available': isAvailable == null ? null : (isAvailable! ? 1 : 0),
       'auto_notes': autoNotes,
       'wifi_name': wifiName,
+      'is_currently_connected': isCurrentlyConnected ? 1 : 0,
     };
   }
 
@@ -112,6 +119,8 @@ class CardModel {
       isAvailable: parsedAvailable,
       autoNotes: map['auto_notes'] as String? ?? '',
       wifiName: map['wifi_name'] as String? ?? '',
+      isCurrentlyConnected: (map['is_currently_connected'] as int? ?? 0) == 1 ||
+          map['is_currently_connected'] == true,
     );
   }
 }
