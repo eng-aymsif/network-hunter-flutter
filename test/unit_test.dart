@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:networking/core/services/portal_session_service.dart';
 import 'package:networking/core/utils/cards_excel_codec.dart';
 import 'package:networking/core/utils/excel_cell_utils.dart';
+import 'package:networking/core/utils/native_bridge.dart';
 import 'package:networking/core/utils/number_formatter.dart';
 import 'package:networking/core/utils/settings_excel_codec.dart';
 import 'package:networking/presentation/providers/cards_provider.dart';
@@ -974,6 +975,44 @@ void main() {
       );
 
       await helper.clearAllCards();
+    });
+
+    test('WifiConnectionInfo distinguishes disconnected vs missing GPS vs missing permission', () {
+      const disconnected = WifiConnectionInfo(
+        isWifiConnected: false,
+        ssid: '',
+        hasLocationPermission: false,
+        isLocationEnabled: false,
+      );
+      expect(disconnected.needsLocationPermission, isFalse);
+      expect(disconnected.needsLocationEnabled, isFalse);
+
+      const noPerm = WifiConnectionInfo(
+        isWifiConnected: true,
+        ssid: '',
+        hasLocationPermission: false,
+        isLocationEnabled: false,
+      );
+      expect(noPerm.needsLocationPermission, isTrue);
+      expect(noPerm.needsLocationEnabled, isFalse);
+
+      const noGps = WifiConnectionInfo(
+        isWifiConnected: true,
+        ssid: '',
+        hasLocationPermission: true,
+        isLocationEnabled: false,
+      );
+      expect(noGps.needsLocationPermission, isFalse);
+      expect(noGps.needsLocationEnabled, isTrue);
+
+      const ready = WifiConnectionInfo(
+        isWifiConnected: true,
+        ssid: 'YemenNet_WiFi',
+        hasLocationPermission: true,
+        isLocationEnabled: true,
+      );
+      expect(ready.needsLocationPermission, isFalse);
+      expect(ready.needsLocationEnabled, isFalse);
     });
   });
 }
