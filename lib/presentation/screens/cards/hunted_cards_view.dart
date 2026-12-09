@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:networking/core/constants/app_colors.dart';
+import 'package:networking/core/utils/native_bridge.dart';
 import 'package:networking/data/models/card_model.dart';
 import 'package:networking/presentation/providers/cards_provider.dart';
 import 'package:networking/presentation/providers/engine_provider.dart';
@@ -1267,54 +1268,120 @@ class _HuntedCardsViewState extends State<HuntedCardsView> {
     SettingsProvider settingsProv,
     bool isDark,
   ) {
+    final wifiInfo = cardsProv.wifiConnectionInfo;
     final currentWifi = cardsProv.currentWifiSsid.trim();
     final distinctWifis = cardsProv.distinctCardWifiNames;
     final hasCurrentWifi = currentWifi.isNotEmpty;
     final currentCount = cardsProv.currentWifiCardsCount;
+
+    final String barText;
+    final IconData barIcon;
+    final Color barColor;
+    if (hasCurrentWifi) {
+      barText = 'الشبكة الحالية: $currentWifi';
+      barIcon = Icons.wifi_rounded;
+      barColor = AppColors.success;
+    } else if (wifiInfo.needsLocationPermission) {
+      barText = 'متصل بالواي فاي — امنح إذن الموقع لقراءة اسم الشبكة';
+      barIcon = Icons.location_disabled_rounded;
+      barColor = AppColors.warning;
+    } else if (wifiInfo.needsLocationEnabled) {
+      barText = 'متصل بالواي فاي — فعّل الموقع (GPS) لقراءة اسم الشبكة';
+      barIcon = Icons.gps_off_rounded;
+      barColor = AppColors.warning;
+    } else if (wifiInfo.isWifiConnected) {
+      barText = 'متصل بالواي فاي — اضغط لتحديث اسم الشبكة';
+      barIcon = Icons.wifi_rounded;
+      barColor = AppColors.primary;
+    } else {
+      barText = 'غير متصل بشبكة واي فاي (اضغط للتحديث)';
+      barIcon = Icons.wifi_off_rounded;
+      barColor = AppColors.warning;
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: isDark
             ? Colors.white.withValues(alpha: 0.04)
-            : (hasCurrentWifi
-                ? AppColors.success.withValues(alpha: 0.07)
-                : AppColors.warning.withValues(alpha: 0.08)),
+            : barColor.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: (hasCurrentWifi ? AppColors.success : AppColors.warning)
-              .withValues(alpha: 0.28),
+          color: barColor.withValues(alpha: 0.3),
           width: 0.9,
         ),
       ),
       child: Row(
         children: [
-          Icon(
-            hasCurrentWifi ? Icons.wifi_rounded : Icons.wifi_off_rounded,
-            size: 16,
-            color: hasCurrentWifi ? AppColors.success : AppColors.warning,
-          ),
+          Icon(barIcon, size: 16, color: barColor),
           const SizedBox(width: 6),
           Expanded(
             child: InkWell(
               onTap: () => cardsProv.refreshCurrentWifiSsid(),
               child: Text(
-                hasCurrentWifi
-                    ? 'الشبكة الحالية: $currentWifi'
-                    : 'غير متصل بشبكة واي فاي (اضغط للتحديث)',
+                barText,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
-                  color: hasCurrentWifi
-                      ? AppColors.success
-                      : AppColors.warning,
+                  color: barColor,
                 ),
               ),
             ),
           ),
+          if (wifiInfo.needsLocationPermission) ...[
+            const SizedBox(width: 4),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () async {
+                await NativeBridge.requestAppPermissions();
+                await Future.delayed(const Duration(milliseconds: 500));
+                await cardsProv.refreshCurrentWifiSsid();
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.warning,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'منح الإذن',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ] else if (wifiInfo.needsLocationEnabled) ...[
+            const SizedBox(width: 4),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () async {
+                await NativeBridge.openLocationSettings();
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.warning,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'تفعيل GPS',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
           if (hasCurrentWifi) ...[
             const SizedBox(width: 4),
             InkWell(

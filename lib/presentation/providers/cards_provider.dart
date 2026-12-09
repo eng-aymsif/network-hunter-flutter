@@ -89,6 +89,10 @@ class CardsProvider extends ChangeNotifier {
   String _searchQuery = '';
   CardFilterType _activeFilter = CardFilterType.all;
   String _currentWifiSsid = '';
+  WifiConnectionInfo _wifiConnectionInfo = const WifiConnectionInfo(
+    isWifiConnected: false,
+    ssid: '',
+  );
   bool _onlyCurrentWifi = false;
   String? _selectedWifiFilter;
   final Set<int> _selectedIds = {};
@@ -116,6 +120,8 @@ class CardsProvider extends ChangeNotifier {
   CardFilterType get activeFilter => _activeFilter;
   String get searchQuery => _searchQuery;
   String get currentWifiSsid => _currentWifiSsid;
+  WifiConnectionInfo get wifiConnectionInfo => _wifiConnectionInfo;
+  bool get isWifiConnected => _wifiConnectionInfo.isWifiConnected;
   bool get onlyCurrentWifi => _onlyCurrentWifi;
   String? get selectedWifiFilter => _selectedWifiFilter;
 
@@ -235,12 +241,18 @@ class CardsProvider extends ChangeNotifier {
   }
 
   Future<String> refreshCurrentWifiSsid() async {
-    final ssid = (await NativeBridge.getCurrentWifiSsid()).trim();
-    if (ssid != _currentWifiSsid) {
-      _currentWifiSsid = ssid;
-      if (ssid.isNotEmpty) {
-        await _db.recordKnownWifiSsid(ssid);
-      }
+    final info = await NativeBridge.getWifiConnectionInfo();
+    final changed = info.ssid != _currentWifiSsid ||
+        info.isWifiConnected != _wifiConnectionInfo.isWifiConnected ||
+        info.hasLocationPermission !=
+            _wifiConnectionInfo.hasLocationPermission ||
+        info.isLocationEnabled != _wifiConnectionInfo.isLocationEnabled;
+    _wifiConnectionInfo = info;
+    _currentWifiSsid = info.ssid;
+    if (info.ssid.isNotEmpty) {
+      await _db.recordKnownWifiSsid(info.ssid);
+    }
+    if (changed) {
       notifyListeners();
     }
     return _currentWifiSsid;
@@ -248,12 +260,23 @@ class CardsProvider extends ChangeNotifier {
 
   void setCurrentWifiSsid(String ssid) {
     final trimmed = ssid.trim();
-    if (trimmed == _currentWifiSsid) return;
+    final changed = trimmed != _currentWifiSsid ||
+        (trimmed.isNotEmpty && !_wifiConnectionInfo.isWifiConnected);
     _currentWifiSsid = trimmed;
     if (trimmed.isNotEmpty) {
+      _wifiConnectionInfo = WifiConnectionInfo(
+        isWifiConnected: true,
+        ssid: trimmed,
+        hasLocationPermission: true,
+        isLocationEnabled: true,
+      );
       _db.recordKnownWifiSsid(trimmed);
+    } else {
+      refreshCurrentWifiSsid();
     }
-    notifyListeners();
+    if (changed) {
+      notifyListeners();
+    }
   }
 
   void toggleOnlyCurrentWifi() {
@@ -281,7 +304,11 @@ class CardsProvider extends ChangeNotifier {
 
     final nativeSaved = await NativeBridge.getSavedWifiNetworks();
     for (final s in nativeSaved) {
-      if (s.trim().isNotEmpty) merged.add(s.trim());
+      final trimmed = s.trim();
+      if (trimmed.isNotEmpty) {
+        merged.add(trimmed);
+        await _db.recordKnownWifiSsid(trimmed);
+      }
     }
 
     final known = await _db.getKnownWifiSsids();
@@ -1208,9 +1235,18 @@ class CardsProvider extends ChangeNotifier {
     if (_isAutoLoggingIn) return null;
 
     // 1. التحقق من أن الجهاز متصل بشبكة واي فاي (إذا كان الواي فاي مغلقاً أو غير متصل، نتوقف فوراً)
-    final currentSsid =
-        (currentWifiOverride ?? await refreshCurrentWifiSsid()).trim();
-    if (currentSsid.isEmpty) {
+    final bool wifiConnected;
+    final String currentSsid;
+    if (currentWifiOverride != null) {
+      currentSsid = currentWifiOverride.trim();
+      wifiConnected = currentSsid.isNotEmpty;
+    } else {
+      await refreshCurrentWifiSsid();
+      wifiConnected = _wifiConnectionInfo.isWifiConnected;
+      currentSsid = _wifiConnectionInfo.ssid.trim();
+    }
+
+    if (!wifiConnected) {
       _autoLoginStatus = 'توقف الاتصال التلقائي: الواي فاي مغلق أو غير متصل بشبكة';
       onLog?.call(
         '⏸ [الاتصال التلقائي]: الواي فاي مغلق أو الجهاز غير متصل بأي شبكة — إيقاف الاتصال التلقائي.',
@@ -1219,24 +1255,32 @@ class CardsProvider extends ChangeNotifier {
       return null;
     }
 
+    if (currentSsid.isEmpty) {
+      onLog?.call(
+        '⚠️ [الاتصال التلقائي]: الجهاز متصل بالواي فاي لكن تعذر قراءة اسم الشبكة (فعّل الموقع GPS لمطابقة الكروت المرتبطة بشبكة) — سيتم فحص الكروت غير المرتبطة بشبكة فقط.',
+      );
+    }
+
     // 2. فلترة رتل الكروت لتجاوز أي كرت يختلف اسم شبكته عن الشبكة الحالية
     final eligibleQueue = <CardModel>[];
     for (final card in queue) {
       if (_isSameWifi(card.wifiName, currentSsid)) {
         eligibleQueue.add(card);
       } else {
+        final curLabel = currentSsid.isNotEmpty
+            ? currentSsid
+            : 'غير مقروءة (فعّل GPS)';
         onLog?.call(
-          '⏭️ [الاتصال التلقائي]: تجاوز الكرت (${card.cardNumber}) لأن شبكته (${card.wifiName}) تختلف عن الشبكة الحالية ($currentSsid).',
+          '⏭️ [الاتصال التلقائي]: تجاوز الكرت (${card.cardNumber}) لأن شبكته (${card.wifiName}) تختلف عن الشبكة الحالية ($curLabel).',
         );
       }
     }
 
     if (eligibleQueue.isEmpty) {
-      _autoLoginStatus =
-          'لا توجد كروت غير مستخدمة مطابقة للشبكة الحالية ($currentSsid)';
-      onLog?.call(
-        'ℹ️ [الاتصال التلقائي]: لا توجد كروت غير مستخدمة تابعة للشبكة الحالية ($currentSsid).',
-      );
+      _autoLoginStatus = currentSsid.isNotEmpty
+          ? 'لا توجد كروت غير مستخدمة مطابقة للشبكة الحالية ($currentSsid)'
+          : 'فعّل الموقع (GPS) لمطابقة كروت الشبكة في الاتصال التلقائي';
+      onLog?.call('ℹ️ [الاتصال التلقائي]: $_autoLoginStatus.');
       notifyListeners();
       return null;
     }
@@ -1263,9 +1307,17 @@ class CardsProvider extends ChangeNotifier {
         if (!config.autoLoginWithHuntedCards) break;
 
         // إعادة التحقق من بقاء الاتصال بالواي فاي قبل كل محاولة
-        final liveSsid =
-            (currentWifiOverride ?? await refreshCurrentWifiSsid()).trim();
-        if (liveSsid.isEmpty) {
+        bool stillConnected;
+        String liveSsid;
+        if (currentWifiOverride != null) {
+          liveSsid = currentWifiOverride.trim();
+          stillConnected = liveSsid.isNotEmpty;
+        } else {
+          await refreshCurrentWifiSsid();
+          stillConnected = _wifiConnectionInfo.isWifiConnected;
+          liveSsid = _wifiConnectionInfo.ssid.trim();
+        }
+        if (!stillConnected) {
           _autoLoginStatus = 'توقف الاتصال التلقائي لانقطاع الواي فاي';
           onLog?.call(
             '⏸ [الاتصال التلقائي]: تم فصل الواي فاي — إيقاف المحاولات فوراً.',

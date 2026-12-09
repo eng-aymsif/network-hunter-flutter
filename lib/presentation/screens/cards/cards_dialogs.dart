@@ -1441,8 +1441,9 @@ class CardsDialogs {
     CardsProvider cardsProv, {
     CardModel? singleCard,
   }) async {
-    final networks = await cardsProv.getAvailableWifiNetworks();
-    final currentWifi = cardsProv.currentWifiSsid.trim();
+    List<String> networks = await cardsProv.getAvailableWifiNetworks();
+    String currentWifi = cardsProv.currentWifiSsid.trim();
+    WifiConnectionInfo wifiInfo = cardsProv.wifiConnectionInfo;
     if (!context.mounted) return;
 
     // الشبكة الحالية المتصل بها الجهاز تكون هي الخيار الافتراضي
@@ -1456,11 +1457,27 @@ class CardsDialogs {
     final titleText = singleCard != null
         ? 'تحديد شبكة الواي فاي للكرت ${singleCard.cardNumber}'
         : 'تغيير شبكة الواي فاي لـ (${cardsProv.selectedCount}) كرت';
+    bool isRefreshing = false;
 
     final chosen = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
+          Future<void> refreshList() async {
+            setDialogState(() => isRefreshing = true);
+            final updated = await cardsProv.getAvailableWifiNetworks();
+            if (!ctx.mounted) return;
+            setDialogState(() {
+              networks = updated;
+              currentWifi = cardsProv.currentWifiSsid.trim();
+              wifiInfo = cardsProv.wifiConnectionInfo;
+              if (currentWifi.isNotEmpty && selectedWifi.isEmpty) {
+                selectedWifi = currentWifi;
+              }
+              isRefreshing = false;
+            });
+          }
+
           return AlertDialog(
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
@@ -1478,6 +1495,18 @@ class CardsDialogs {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
+                ),
+                IconButton(
+                  tooltip: 'تحديث قائمة الشبكات',
+                  visualDensity: VisualDensity.compact,
+                  icon: isRefreshing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 20),
+                  onPressed: isRefreshing ? null : refreshList,
                 ),
               ],
             ),
@@ -1520,6 +1549,105 @@ class CardsDialogs {
                                   color: AppColors.success,
                                 ),
                               ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (wifiInfo.needsLocationPermission ||
+                        wifiInfo.needsLocationEnabled)
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: AppColors.warning.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: AppColors.warning.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              wifiInfo.needsLocationPermission
+                                  ? 'أندرويد يتطلب إذن الموقع لقراءة اسم الشبكة المتصلة والشبكات القريبة.'
+                                  : 'خدمة الموقع (GPS) مغلقة — فعّل الموقع ليسمح أندرويد بقراءة اسم الشبكة المتصلة والشبكات القريبة، ثم اضغط تحديث.',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.warning,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.warning,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: Icon(
+                                    wifiInfo.needsLocationPermission
+                                        ? Icons.location_on_rounded
+                                        : Icons.gps_fixed_rounded,
+                                    size: 15,
+                                  ),
+                                  label: Text(
+                                    wifiInfo.needsLocationPermission
+                                        ? 'منح إذن الموقع'
+                                        : 'تفعيل الموقع (GPS)',
+                                    style: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  onPressed: () async {
+                                    if (wifiInfo.needsLocationPermission) {
+                                      await NativeBridge.requestAppPermissions();
+                                      await Future.delayed(
+                                        const Duration(milliseconds: 500),
+                                      );
+                                      await refreshList();
+                                    } else {
+                                      await NativeBridge.openLocationSettings();
+                                    }
+                                  },
+                                ),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.refresh_rounded,
+                                    size: 15,
+                                  ),
+                                  label: const Text(
+                                    'تحديث القائمة',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                  onPressed: isRefreshing ? null : refreshList,
+                                ),
+                              ],
                             ),
                           ],
                         ),
