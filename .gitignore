@@ -57,4 +57,5 @@ pubspec.lock
 **/flutter/generated_plugin_registrant.*
 **/flutter/generated_plugins.cmake
 /windows/packages/
+*.hprof
 
