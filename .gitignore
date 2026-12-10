@@ -50,3 +50,11 @@ app.*.map.json
 # Agent related
 .agents/
 
+# Generated / machine-specific files
+pubspec.lock
+/android/build/
+**/GeneratedPluginRegistrant.swift
+**/flutter/generated_plugin_registrant.*
+**/flutter/generated_plugins.cmake
+/windows/packages/
+
