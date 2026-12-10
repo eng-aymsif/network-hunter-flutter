@@ -50,6 +50,7 @@
 | `version-4` | v4.x release line (3-State Availability + Separated Auto-Notes + Fast Logout + Wi-Fi Card Binding + Real 3-Way Login Verification) / خط إصدارات الجيل الرابع |
 | `version-5` | v5.x release line (Android 12+ Unredacted Wi-Fi SSID `FLAG_INCLUDE_LOCATION_INFO` + GPS/Permission Diagnostics + Signal-Sorted Nearby Wi-Fi Discovery) / خط إصدارات الجيل الخامس |
 | `version-6` | v6.x release line (Configurable Wi-Fi Card Binding Toggle + Active Connected Card State with Pulsing Highlight & Auto-Pinning + Collapsible Sliver Header & Premium Card UI) / خط إصدارات الجيل السادس |
+| `version-7` | v7.x release line (Android Toolchain Upgrade: AGP 9.3.1 + Kotlin 2.4.20 + Gradle 9.5.0 + In-Process Kotlin Compilation + Untracked Generated Files) / خط إصدارات الجيل السابع |
 
 ---
 
@@ -70,7 +71,7 @@ lib/
 ### Prerequisites / المتطلبات
 
 - Flutter SDK (stable, Dart `>=3.13.5`)
-- Android Studio / Android SDK (for Android builds)
+- Android Studio / Android SDK (for Android builds) — Android toolchain: AGP `9.3.1`, Kotlin `2.4.20`, Gradle wrapper `9.5.0` (downloaded automatically)
 - Visual Studio C++ Desktop workload (for Windows builds — or use `install_and_build_windows.bat`)
 
 ### Setup & Run / الإعداد والتشغيل

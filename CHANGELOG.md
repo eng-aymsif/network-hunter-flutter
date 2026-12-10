@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v7.0.0] - 2026-12-10
+
+### Fixed
+- **Android Build Failure with Latest Flutter SDK**: Bumped Android Gradle Plugin from `9.1.0` to `9.3.1` (Flutter now requires AGP `>= 9.1.1` and warns below `9.3.1`), Kotlin Gradle Plugin from `2.4.0` to `2.4.20`, and the Gradle wrapper from `9.3.1` to `9.5.0`, restoring `flutter run` / `flutter build apk` on devices.
+- **"Could not connect to Kotlin compile daemon"**: Added `kotlin.compiler.execution.strategy=in-process` to `android/gradle.properties` so Kotlin compiles inside the Gradle daemon instead of a separate, memory-starved Kotlin daemon.
+
+### Changed
+- **Repository Hygiene**: Stopped tracking generated / machine-specific files (`pubspec.lock`, `android/build/`, `macos/Flutter/GeneratedPluginRegistrant.swift`, `linux|windows/flutter/generated_plugin_registrant.*`, `generated_plugins.cmake`, and `windows/packages/` NuGet output) and added them to `.gitignore`.
+- Bumped application version to `7.0.0+9` in `pubspec.yaml` and created the `version-7` release line branch.
+
+---
+
 ## [v6.0.0] - 2026-12-10
 
 ### Added
